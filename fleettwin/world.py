@@ -54,6 +54,14 @@ class World:
     shift_hours: float
     init: dict = field(default_factory=dict)  # initial fleet state, int64 arrays [V]
     scenario_seed: int = 1
+    od_band_by_step: np.ndarray | None = None  # [T] indices into a bank of flattened OD tables
+    trip_duration_steps: np.ndarray | None = None  # [C*C] or [Q, C*C], equiprobable duration quantiles
+    demand_steps_per_step: int = 1  # number of fine-grained demand draws per simulation step
+
+    def od_at_step(self, step: int) -> np.ndarray:
+        if self.od_band_by_step is None:
+            return self.od_flat
+        return self.od_flat[self.od_band_by_step[step]]
 
     @property
     def n_vehicles(self) -> int:
@@ -97,9 +105,16 @@ def _poisson_thresholds(lam, kmax):
 
 
 def build_world(city: CityConfig = CityConfig(), fleet: FleetConfig = FleetConfig(),
-                ops: OpsConfig = OpsConfig(), n_steps: int = N_STEPS,
-                scenario_seed: int = 1) -> World:
-    step_s = STEP_SECONDS
+                ops: OpsConfig = OpsConfig(), n_steps: int | None = None,
+                scenario_seed: int = 1, *, step_seconds: int = STEP_SECONDS,
+                repeat_shifts: bool = False) -> World:
+    if step_seconds not in (300, 900):
+        raise ValueError("Simulation step must be 300 or 900 seconds")
+    step_s = step_seconds
+    if n_steps is None:
+        n_steps = N_STEPS * STEP_SECONDS // step_s
+    if n_steps < 1:
+        raise ValueError("Simulation horizon must be positive")
     gen = np.random.default_rng(city.seed)
 
     # --- grid ---------------------------------------------------------------
@@ -180,13 +195,15 @@ def build_world(city: CityConfig = CityConfig(), fleet: FleetConfig = FleetConfi
     shift_on = np.zeros(n_steps, dtype=bool)
     shift_start = np.zeros(n_steps, dtype=bool)
     shift_hours = 0.0
-    for start_h, dur_h in ops.shifts:
-        s0 = int(start_h * steps_per_hour)
-        s1 = int((start_h + dur_h) * steps_per_hour)
-        if s0 < n_steps:
-            shift_start[s0] = True
-            shift_on[s0:min(s1, n_steps)] = True
-            shift_hours += (min(s1, n_steps) - s0) / steps_per_hour
+    day_offsets = range(0, n_steps, 24 * steps_per_hour) if repeat_shifts else (0,)
+    for day_start in day_offsets:
+        for start_h, dur_h in ops.shifts:
+            s0 = day_start + int(start_h * steps_per_hour)
+            s1 = day_start + int((start_h + dur_h) * steps_per_hour)
+            if s0 < n_steps:
+                shift_start[s0] = True
+                shift_on[s0:min(s1, n_steps)] = True
+                shift_hours += (min(s1, n_steps) - s0) / steps_per_hour
 
     world = World(
         city=city, fleet=fleet, ops=ops, n_steps=n_steps, step_seconds=step_s,
