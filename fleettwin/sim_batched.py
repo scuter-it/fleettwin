@@ -42,6 +42,7 @@ class DeviceTables:
         self.trav = t(world.travel_s)
         self.trip = t(world.trip_permille)
         self.od = t(world.od_flat)
+        self.trip_steps = None if world.trip_duration_steps is None else t(world.trip_duration_steps)
         self.pthr = t(world.poisson_thr)
         self.fc = t(world.forecast_milli)
         self.in_centre = t(world.in_centre, torch.bool)
@@ -49,12 +50,14 @@ class DeviceTables:
 
 
 def simulate_batched(world: World, plans: dict, scenario_ids, device="cpu",
-                     chunk_scenarios: int | None = None, tables: DeviceTables | None = None) -> dict:
+                     chunk_scenarios: int | None = None, tables: DeviceTables | None = None,
+                     *, track_spatial: bool = False) -> dict:
     """Simulate every plan in `plans` (from plan_arrays) under every scenario id.
 
     Returns KPI arrays of shape [K, M] (NumPy int64). Scenarios can be processed
     in chunks to bound memory; chunks are independent, which is also how the
-    work will be split across GPUs.
+    work will be split across GPUs. track_spatial also returns lost requests
+    by elapsed hour and cell as a [K, M, H, C] integer array.
     """
     scenario_ids = np.asarray(scenario_ids, dtype=np.int64)
     device = torch.device(device)
@@ -62,13 +65,16 @@ def simulate_batched(world: World, plans: dict, scenario_ids, device="cpu",
     chunk = chunk_scenarios or len(scenario_ids)
     parts = []
     for i in range(0, len(scenario_ids), chunk):
-        parts.append(_simulate_chunk(world, plans, scenario_ids[i:i + chunk], device, tables))
+        parts.append(_simulate_chunk(world, plans, scenario_ids[i:i + chunk], device, tables, track_spatial))
     kpi = {n: np.concatenate([p["kpi"][n] for p in parts], axis=1) for n in KPI_NAMES}
     state = {n: np.concatenate([p["state"][n] for p in parts], axis=1) for n in parts[0]["state"]}
-    return {"kpi": kpi, "state": state}
+    output = {"kpi": kpi, "state": state}
+    if track_spatial:
+        output["lost_by_hour_cell"] = np.concatenate([p["lost_by_hour_cell"] for p in parts], axis=1)
+    return output
 
 
-def _simulate_chunk(world, plans, scen, device, tb: DeviceTables) -> dict:
+def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial: bool) -> dict:
     C, V, T, S = world.n_cells, world.n_vehicles, world.n_steps, world.step_seconds
     ops, fl = world.ops, world.fleet
     K, M = len(plans["mand"]), len(scen)
@@ -102,6 +108,10 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables) -> dict:
     idle = tb.init["idle"][None, :].repeat(B, 1)
     fault = tb.init["fault"][None, :].repeat(B, 1)
     busy = tb.init["busy"][None, :].repeat(B, 1)
+    timed = tb.trip_steps is not None
+    trip_destination = torch.full_like(cell, -1) if timed else None
+    draws_per_step = world.demand_steps_per_step
+    substeps = torch.arange(draws_per_step, **i64)
 
     op_cell = torch.full((B,), world.depot, **i64)
     op_free = torch.zeros(B, **i64)
@@ -109,8 +119,15 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables) -> dict:
     k = {n: torch.zeros(B, **i64) for n in KPI_NAMES}
     arange_v = torch.arange(V, **i64).repeat(B, 1)
 
+    lost_by_hour = (torch.zeros(B, (T * S + 3599) // 3600, C, **i64)
+                    if track_spatial else None)
     for t in range(T):
         step_start, step_end = t * S, (t + 1) * S
+        if timed:
+            arrived = (trip_destination >= 0) & (busy <= t)
+            cell = torch.where(arrived, trip_destination, cell)
+            trip_destination = torch.where(arrived, -1, trip_destination)
+            idle = torch.where(arrived, 0, idle)
         if world.shift_start[t]:
             op_cell.fill_(world.depot)
             batteries.fill_(ops.battery_capacity)
@@ -236,9 +253,10 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables) -> dict:
         # ---------------- rentals ----------------
         with nvtx(f"rent_t{t}", use_nvtx):
             avail = ((fault == 0) | (fault == 2)) & (soc >= min_rent) & (busy <= t)
-            u = rng.counter_hash(seed, rng.DEMAND, m_t, t, cidx)          # [M, C]
-            thr = tb.pthr[variant, t]                                       # [M, C, KMAX]
-            demand = rep((u[:, :, None] >= thr).sum(2))                     # [B, C]
+            demand_steps = t * draws_per_step + substeps
+            u = rng.counter_hash(seed, rng.DEMAND, m_t[:, None], demand_steps[:, None], cidx)
+            thr = tb.pthr[variant[:, None], demand_steps]
+            demand = rep((u[..., None] >= thr).sum((1, 3)))                 # [B, C]
             cellkey = torch.where(avail, cell, C)
             key = cellkey * (1001 * V) + (1000 - soc) * V + vidx
             skey, order = torch.sort(key, dim=1)
@@ -250,16 +268,32 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables) -> dict:
             demand_ext = torch.cat([demand, torch.zeros(B, 1, **i64)], dim=1)
             rented = avail & (rank < demand_ext.gather(1, cellkey))
 
-            u_dest = rep(rng.counter_hash(seed, rng.DEST, m_t, t, vidx) >> 2)
-            dest = torch.searchsorted(tb.od, cell * OD_SCALE + u_dest, right=True) - cell * C
+            if track_spatial:
+                served_by_cell = torch.zeros_like(demand).scatter_add_(1, cell, rented.long())
+                lost_by_hour[:, step_start // 3600] += demand - served_by_cell
+
+            u_dest = rep(rng.counter_hash(seed, rng.DEST, m_t, t * draws_per_step, vidx) >> 2)
+            od = tb.od if world.od_band_by_step is None else tb.od[world.od_band_by_step[t]]
+            dest = torch.searchsorted(od, cell * OD_SCALE + u_dest, right=True) - cell * C
             cons = at(tb.trip, cell, dest)
-            uf = rep(rng.counter_hash(seed, rng.FAULT, m_t, t, vidx))
+            uf = rep(rng.counter_hash(seed, rng.FAULT, m_t, t * draws_per_step, vidx))
             lvl = torch.where(uf < t3, 3, torch.where(uf < t2, 2, torch.where(uf < t1, 1, 0)))
 
             soc = torch.where(rented, torch.clamp(soc - cons, min=0), soc)
             fault = torch.where(rented & (lvl > fault), lvl, fault)
-            cell = torch.where(rented, dest, cell)
-            idle = torch.where(rented, 0, idle + 1)
+            if timed:
+                if tb.trip_steps.ndim == 1:
+                    duration = at(tb.trip_steps, cell, dest)
+                else:
+                    draw = rep(rng.counter_hash(seed, rng.DURATION, m_t, t * draws_per_step, vidx))
+                    quantile = draw * tb.trip_steps.shape[0] // rng.U32
+                    duration = tb.trip_steps[quantile, cell * C + dest]
+                busy = torch.where(rented, t + duration, busy)
+                trip_destination = torch.where(rented, dest, trip_destination)
+                idle = torch.where(trip_destination >= 0, 0, idle + 1)
+            else:
+                cell = torch.where(rented, dest, cell)
+                idle = torch.where(rented, 0, idle + 1)
 
             req = demand.sum(1)
             served = rented.sum(1)
@@ -269,8 +303,11 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables) -> dict:
             k["low_battery_steps"] += (soc < min_rent).sum(1)
 
     to_np = lambda x: x.reshape(K, M, *x.shape[1:]).cpu().numpy()
-    return {
-        "kpi": {n: to_np(v) for n, v in k.items()},
-        "state": {"cell": to_np(cell), "soc": to_np(soc), "idle": to_np(idle),
-                  "fault": to_np(fault), "busy": to_np(busy)},
-    }
+    state = {"cell": cell, "soc": soc, "idle": idle, "fault": fault, "busy": busy}
+    if timed:
+        state["trip_destination"] = trip_destination
+    output = {"kpi": {n: to_np(v) for n, v in k.items()},
+              "state": {n: to_np(v) for n, v in state.items()}}
+    if track_spatial:
+        output["lost_by_hour_cell"] = to_np(lost_by_hour)
+    return output
