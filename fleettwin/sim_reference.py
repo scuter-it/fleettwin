@@ -10,7 +10,7 @@ Vehicle state (int64, per vehicle):
   fault  0 none, 1 on-site repair, 2 non-urgent workshop, 3 incident
   busy   first step at which the vehicle is free again
 
-Each step: (1) field operations if a shift is on, (2) rentals.
+Each step: (1) arrivals, (2) field operations if a shift is on, (3) rentals.
 """
 
 import numpy as np
@@ -43,6 +43,10 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
     idle = world.init["idle"].copy()
     fault = world.init["fault"].copy()
     busy = world.init["busy"].copy()
+    timed = world.trip_duration_steps is not None
+    trip_destination = np.full(V, -1, dtype=np.int64) if timed else None
+    draws_per_step = world.demand_steps_per_step
+    substeps = np.arange(draws_per_step)[:, None]
     vidx = np.arange(V, dtype=np.int64)
     cidx = np.arange(C, dtype=np.int64)
 
@@ -51,6 +55,11 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
 
     for t in range(T):
         step_start, step_end = t * S, (t + 1) * S
+        if timed:
+            arrived = (trip_destination >= 0) & (busy <= t)
+            cell[arrived] = trip_destination[arrived]
+            trip_destination[arrived] = -1
+            idle[arrived] = 0
         if world.shift_start[t]:
             op_cell, batteries = world.depot, ops.battery_capacity
             op_free = max(op_free, step_start)
@@ -173,9 +182,10 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
 
         # ---------------- rentals ----------------
         avail = ((fault == 0) | (fault == 2)) & (soc >= min_rent) & (busy <= t)
-        u = rng.counter_hash(world.scenario_seed, rng.DEMAND, m, t, cidx)
-        thr = world.poisson_thr[variant, t]
-        demand = (u[:, None] >= thr).sum(axis=1).astype(np.int64)
+        demand_steps = t * draws_per_step + substeps
+        u = rng.counter_hash(world.scenario_seed, rng.DEMAND, m, demand_steps, cidx)
+        thr = world.poisson_thr[variant, demand_steps[:, 0]]
+        demand = (u[..., None] >= thr).sum(axis=(0, 2))
         cellkey = np.where(avail, cell, C)
         key = cellkey * (1001 * V) + (1000 - soc) * V + vidx
         order = np.argsort(key, kind="stable")
@@ -189,16 +199,28 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
         demand_ext = np.append(demand, 0)
         rented = avail & (rank < demand_ext[cellkey])
 
-        u_dest = rng.counter_hash(world.scenario_seed, rng.DEST, m, t, vidx) >> 2
-        dest = np.searchsorted(world.od_flat, cell * OD_SCALE + u_dest, side="right") - cell * C
+        u_dest = rng.counter_hash(world.scenario_seed, rng.DEST, m, t * draws_per_step, vidx) >> 2
+        dest = np.searchsorted(world.od_at_step(t), cell * OD_SCALE + u_dest, side="right") - cell * C
         cons = world.trip_permille[cell * C + dest]
-        uf = rng.counter_hash(world.scenario_seed, rng.FAULT, m, t, vidx)
+        uf = rng.counter_hash(world.scenario_seed, rng.FAULT, m, t * draws_per_step, vidx)
         lvl = np.where(uf < t3, 3, np.where(uf < t2, 2, np.where(uf < t1, 1, 0)))
 
         soc = np.where(rented, np.maximum(soc - cons, 0), soc)
         fault = np.where(rented & (lvl > fault), lvl, fault)
-        cell = np.where(rented, dest, cell)
-        idle = np.where(rented, 0, idle + 1)
+        if timed:
+            trip_index = cell * C + dest
+            if world.trip_duration_steps.ndim == 1:
+                duration = world.trip_duration_steps[trip_index]
+            else:
+                draw = rng.counter_hash(world.scenario_seed, rng.DURATION, m, t * draws_per_step, vidx)
+                quantile = draw * world.trip_duration_steps.shape[0] // rng.U32
+                duration = world.trip_duration_steps[quantile, trip_index]
+            busy[rented] = t + duration[rented]
+            trip_destination[rented] = dest[rented]
+            idle = np.where(trip_destination >= 0, 0, idle + 1)
+        else:
+            cell = np.where(rented, dest, cell)
+            idle = np.where(rented, 0, idle + 1)
 
         served = int(rented.sum())
         req = int(demand.sum())
@@ -208,4 +230,6 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
         k["low_battery_steps"] += int((soc < min_rent).sum())
 
     state = {"cell": cell, "soc": soc, "idle": idle, "fault": fault, "busy": busy}
+    if timed:
+        state["trip_destination"] = trip_destination
     return {"kpi": k, "state": state}
