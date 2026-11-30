@@ -43,9 +43,9 @@ def tile_plans(plans: list, k: int) -> list:
     return [plans[i % len(plans)] for i in range(k)]
 
 
-def plan_arrays(plans: list) -> dict:
+def plan_arrays(plans: list, *, step_seconds: int = STEP_SECONDS) -> dict:
     """Per-plan parameters as int64 arrays of length K."""
-    to_steps = lambda h: int(round(h * 3600 / STEP_SECONDS))
+    to_steps = lambda h: int(round(h * 3600 / step_seconds))
     return {
         "mand": np.array([p.swap_mandatory_permille for p in plans], dtype=np.int64),
         "opp": np.array([p.swap_opportunistic_permille for p in plans], dtype=np.int64),
