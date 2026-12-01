@@ -19,6 +19,78 @@ Within a priority class the operator takes the nearest task. A softer variant tr
 
 Demand is Poisson per H3 cell and 15-minute step, with scenario-level demand levels and an optional event spike at a venue. Trip destinations follow a gravity-style origin-destination model. Rentals match requests to available vehicles in the same cell, most-charged first. See [docs/model.md](docs/model.md) for the full model and its simplifications.
 
+## City world model input
+
+By default, `build_world` generates a synthetic disk-shaped city. FleetTwin can
+instead load a city world model (schema 3, a `.npz` file) exported by the
+Synthetic City Mapper (SCM), for example Milan built from OpenStreetMap:
+
+```bash
+python -m fleettwin.cli --world-model path/to/world_model.npz \
+    --days 2 --start-weekday 4 --step-seconds 300 --backend torch --device cuda
+```
+
+```python
+from fleettwin.world_model import load_world_model
+world = load_world_model(path, FleetConfig(n_vehicles=130), OpsConfig(), CityConfig(),
+                         days=1, step_seconds=300, start_weekday=0, event_index=0)
+```
+
+### What the file supplies
+
+The file fixes the context:
+
+- the cell set, which can have any shape;
+- van road distances and travel times;
+- the centre, depot, workshop and event venues;
+- 5-minute demand on weekdays and weekends;
+- origin–destination probabilities by time band;
+- trip distances and durations.
+
+FleetTwin still generates the scenarios on top of it, with the same
+counter-based random numbers:
+
+- demand levels and event variants;
+- Poisson requests;
+- destinations, durations and faults.
+
+Fleet size, battery, fault rates and shifts still come from `FleetConfig` and
+`OpsConfig`. `OpsConfig.van_speed_kmh` is unused, because travel times come
+from the file. Of `CityConfig`, only the scenario settings are used.
+
+### Cells
+
+Cell `i` is `cells[i]`, an H3 index. Every per-cell array uses that order.
+
+| Key | Shape | Loaded as | Meaning |
+| --- | --- | --- | --- |
+| `cells` | `[C]` str | `World.cells` | H3 index |
+| `features`, `feature_names` | `[C, F]`, `[F]` | `World.cell_features`, `World.feature_names` | Cell attributes (descriptive; the engines do not read them) |
+| `in_centre` | `[C]` bool | `World.in_centre` | Centre cells, the target of relocation |
+| `centre_cell` | int | `World.ring` | `ring[i]` is the H3 grid distance from the centre cell |
+| `depot`, `workshop` | int | `World.depot`, `World.workshop` | Site cell indices |
+| `event_cells`, `event_names` | `[E]` | `World.event_cell`, `World.event_cells` | Venues; `event_index` picks the active one |
+| `van_distance_m`, `van_travel_s` | `[C, C]` int | `World.dist_m`, `World.travel_s` (flattened) | Van road distance and time |
+| `lam_base` | `[2, 288, C]` | `World.poisson_thr`, `World.forecast_milli` | Requests per 5-minute slot, weekday and weekend |
+| `od`, `od_band_by_slot` | `[B, C, C]`, `[2, 288]` | `World.od_flat`, `World.od_band_by_step` | Destination probabilities by band |
+| `trip_distance_m` | `[C, C]` | `World.trip_permille` | Battery use per trip |
+| `trip_duration_s` | `[Q, C, C]` | `World.trip_duration_steps` | Trip duration quantiles |
+| `source_json` | str | `World.source` | Origin of each layer: `observed`, `assumed` or `learned_synthetic` |
+
+The attribute list in `feature_names` is defined by the producer. For the SCM
+Milan model, it has 32 attributes:
+
+- Urban DNA function densities and their neighbour means;
+- centrality and accessibility;
+- land-cover shares;
+- transit stops by type;
+- road and cycleway density;
+- the share of each cell inside the boundary.
+
+The SCM README defines each attribute. The loader rejects a file with the
+wrong schema, missing keys, inconsistent shapes, invalid probabilities, or site
+indices out of range.
+
 ## Design choices for GPU execution
 
 - **State layout.** One integer tensor per attribute, shape `[K*M, V]`: cell, state of charge (per mille), idle steps, fault level, busy-until step.
@@ -61,7 +133,7 @@ nsys profile -t cuda,nvtx -o fleettwin python benchmarks/bench.py \
 - Reductions over scenarios run on the host.
 - Operator routing is greedy, nearest task first.
 - Every parameter in `fleettwin/config.py` marked PLACEHOLDER is synthetic.
-- No public dataset loader and no demand forecaster yet; demand rates are synthetic.
+- No demand forecaster yet. Demand rates are synthetic, or come from a world model file whose `source_json` states their origin.
 
 ## Licence
 
