@@ -12,7 +12,6 @@ work planned for the hackathon.
 
 from contextlib import contextmanager
 
-import numpy as np
 import torch
 
 from . import rng
@@ -37,7 +36,7 @@ class DeviceTables:
     """World tables moved once to the target device."""
 
     def __init__(self, world: World, device):
-        t = lambda a, dt=torch.int64: torch.as_tensor(np.ascontiguousarray(a), dtype=dt, device=device)
+        t = lambda a, dt=torch.int64: a.to(device=device, dtype=dt).contiguous()
         self.dist = t(world.dist_m)
         self.trav = t(world.travel_s)
         self.trip = t(world.trip_permille)
@@ -54,23 +53,23 @@ def simulate_batched(world: World, plans: dict, scenario_ids, device="cpu",
                      *, track_spatial: bool = False) -> dict:
     """Simulate every plan in `plans` (from plan_arrays) under every scenario id.
 
-    Returns KPI arrays of shape [K, M] (NumPy int64). Scenarios can be processed
+    Returns KPI tensors of shape [K, M] (int64, on the CPU). Scenarios can be processed
     in chunks to bound memory; chunks are independent, which is also how the
     work will be split across GPUs. track_spatial also returns lost requests
-    by elapsed hour and cell as a [K, M, H, C] integer array.
+    by elapsed hour and cell as a [K, M, H, C] int64 tensor.
     """
-    scenario_ids = np.asarray(scenario_ids, dtype=np.int64)
+    scenario_ids = torch.as_tensor(scenario_ids, dtype=torch.int64)
     device = torch.device(device)
     tables = tables or DeviceTables(world, device)
     chunk = chunk_scenarios or len(scenario_ids)
     parts = []
     for i in range(0, len(scenario_ids), chunk):
         parts.append(_simulate_chunk(world, plans, scenario_ids[i:i + chunk], device, tables, track_spatial))
-    kpi = {n: np.concatenate([p["kpi"][n] for p in parts], axis=1) for n in KPI_NAMES}
-    state = {n: np.concatenate([p["state"][n] for p in parts], axis=1) for n in parts[0]["state"]}
+    kpi = {n: torch.cat([p["kpi"][n] for p in parts], dim=1) for n in KPI_NAMES}
+    state = {n: torch.cat([p["state"][n] for p in parts], dim=1) for n in parts[0]["state"]}
     output = {"kpi": kpi, "state": state}
     if track_spatial:
-        output["lost_by_hour_cell"] = np.concatenate([p["lost_by_hour_cell"] for p in parts], axis=1)
+        output["lost_by_hour_cell"] = torch.cat([p["lost_by_hour_cell"] for p in parts], dim=1)
     return output
 
 
@@ -273,7 +272,7 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
                 lost_by_hour[:, step_start // 3600] += demand - served_by_cell
 
             u_dest = rep(rng.counter_hash(seed, rng.DEST, m_t, t * draws_per_step, vidx) >> 2)
-            od = tb.od if world.od_band_by_step is None else tb.od[world.od_band_by_step[t]]
+            od = tb.od if world.od_band_by_step is None else tb.od[int(world.od_band_by_step[t])]
             dest = torch.searchsorted(od, cell * OD_SCALE + u_dest, right=True) - cell * C
             cons = at(tb.trip, cell, dest)
             uf = rep(rng.counter_hash(seed, rng.FAULT, m_t, t * draws_per_step, vidx))
@@ -302,12 +301,12 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
             k["lost"] += req - served
             k["low_battery_steps"] += (soc < min_rent).sum(1)
 
-    to_np = lambda x: x.reshape(K, M, *x.shape[1:]).cpu().numpy()
+    to_cpu = lambda x: x.reshape(K, M, *x.shape[1:]).cpu()
     state = {"cell": cell, "soc": soc, "idle": idle, "fault": fault, "busy": busy}
     if timed:
         state["trip_destination"] = trip_destination
-    output = {"kpi": {n: to_np(v) for n, v in k.items()},
-              "state": {n: to_np(v) for n, v in state.items()}}
+    output = {"kpi": {n: to_cpu(v) for n, v in k.items()},
+              "state": {n: to_cpu(v) for n, v in state.items()}}
     if track_spatial:
-        output["lost_by_hour_cell"] = to_np(lost_by_hour)
+        output["lost_by_hour_cell"] = to_cpu(lost_by_hour)
     return output

@@ -2,7 +2,7 @@
 
 FleetTwin scores operational plans for a shared light-vehicle fleet under demand uncertainty. It simulates K candidate plans against M sampled demand scenarios over a 24-hour horizon and reports, for each plan, the mean and 10th–90th percentiles of operational KPIs.
 
-The simulator is parametric, not learned. The repository contains a readable NumPy reference and a batched PyTorch implementation that must reproduce it exactly. All data is synthetic; nothing here depends on proprietary data or code.
+The simulator is parametric, not learned. The repository contains a readable reference simulator and a batched one that must reproduce it exactly. Both are written in PyTorch and run on CPU or GPU. All data is synthetic; nothing here depends on proprietary data or code.
 
 Status: v0.1, first working version. It has not yet been optimised or run at scale on GPUs.
 
@@ -91,20 +91,39 @@ The SCM README defines each attribute. The loader rejects a file with the
 wrong schema, missing keys, inconsistent shapes, invalid probabilities, or site
 indices out of range.
 
+The `.npz` file is written by NumPy upstream, but FleetTwin does not need
+NumPy to read it: `fleettwin.npz` parses the archive with the standard library
+and builds PyTorch tensors. It reads `float64`, `float32`, `int64`, `int32`,
+`bool` and unicode string arrays. The integer tables (Poisson thresholds,
+origin–destination thresholds, trip battery use and durations, forecasts) are
+computed with the same dtypes and order of operations as the earlier NumPy
+loader, so they are identical to it.
+
 ## Design choices for GPU execution
 
 - **State layout.** One integer tensor per attribute, shape `[K*M, V]`: cell, state of charge (per mille), idle steps, fault level, busy-until step.
-- **Counter-based random numbers.** Every draw is a hash of (seed, stream, scenario, step, cell or vehicle). Draws need no stored state, are identical on NumPy and PyTorch, and are shared by all plans for the same scenario (common random numbers).
+- **Counter-based random numbers.** Every draw is a hash of (seed, stream, scenario, step, cell or vehicle). Draws need no stored state, are identical on CPU and GPU, and are shared by all plans for the same scenario (common random numbers).
 - **Integer arithmetic throughout.** Distances in metres, times in seconds, probabilities as thresholds on 32-bit uniforms. The batched result equals the reference bit for bit, so correctness is tested exactly, not to a tolerance.
 - **Independent scenario chunks.** Scenarios are independent and can be processed in chunks. The same split is the basis for distributing work across GPUs.
 
 ## Quick start
 
 ```bash
-pip install -e ".[torch,dev]"
+pip install -e ".[dev]"
 pytest                                   # equivalence and invariant tests
 python -m fleettwin.cli --backend reference --scenarios 16
 python -m fleettwin.cli --backend torch --device cuda --scenarios 1024
+```
+
+## Docker
+
+The default image uses PyTorch with CUDA 13 and runs on NVIDIA GPUs, including Jetson with JetPack 7. The CPU-only image is smaller.
+
+```bash
+docker build -t fleettwin .
+docker build -t fleettwin --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cpu .   # CPU only
+docker run --rm --gpus all fleettwin python -m pytest -q
+docker run --rm --gpus all fleettwin python -m fleettwin.cli --device cuda --scenarios 1024
 ```
 
 ## Benchmarks
@@ -123,9 +142,13 @@ nsys profile -t cuda,nvtx -o fleettwin python benchmarks/bench.py \
 
 | Backend | Hardware | Vehicles | Time per (plan, scenario) |
 | --- | --- | --- | --- |
-| NumPy reference | 1 vCPU, x86_64 | 200 | 22.5 ms |
-| NumPy reference | 1 vCPU, x86_64 | 1,000 | 41.5 ms |
-| PyTorch batched | GPU | 200 | to be measured |
+| Reference (v0.1, NumPy) | 1 vCPU, x86_64 | 200 | 22.5 ms |
+| Reference (v0.1, NumPy) | 1 vCPU, x86_64 | 1,000 | 41.5 ms |
+| PyTorch batched, 256 scenarios | Jetson Orin Nano Super, 6-core Arm CPU | 200 | 2.14 ms |
+| PyTorch batched, 256 scenarios | Jetson Orin Nano Super, GPU | 200 | 0.50 ms |
+| PyTorch batched, 1,024 scenarios | Jetson Orin Nano Super, GPU | 200 | 0.49 ms |
+
+Jetson figures: 36 plans, Docker image with PyTorch 2.14.1 and CUDA 13.0 on JetPack 7.2. CPU and GPU give identical KPIs. GPU throughput stops growing at about 2,000 (plan, scenario) pairs per second from 256 scenarios up, because the Python time loop launches many small kernels.
 
 ## Known limitations of v0.1
 
