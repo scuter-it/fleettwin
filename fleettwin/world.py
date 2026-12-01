@@ -57,6 +57,10 @@ class World:
     od_band_by_step: np.ndarray | None = None  # [T] indices into a bank of flattened OD tables
     trip_duration_steps: np.ndarray | None = None  # [C*C] or [Q, C*C], equiprobable duration quantiles
     demand_steps_per_step: int = 1  # number of fine-grained demand draws per simulation step
+    cell_features: np.ndarray | None = None  # [C, F] descriptive cell attributes (not used by the engines)
+    feature_names: tuple = ()
+    event_cells: np.ndarray | None = None    # candidate venues; event_cell is the active one
+    source: dict | None = None               # provenance of an externally built World model
 
     def od_at_step(self, step: int) -> np.ndarray:
         if self.od_band_by_step is None:
@@ -102,6 +106,32 @@ def _poisson_thresholds(lam, kmax):
         cdf = cdf + pmf
         out[..., k] = np.floor(np.minimum(cdf, 1.0) * rng.U32)
     return out
+
+
+def fault_thresholds(fleet: FleetConfig) -> tuple:
+    """Cumulative per-rental fault thresholds on 32-bit uniforms (incident, workshop, onsite)."""
+    t3 = int(fleet.p_fault_incident * rng.U32)
+    t2 = t3 + int(fleet.p_fault_workshop * rng.U32)
+    t1 = t2 + int(fleet.p_fault_onsite * rng.U32)
+    return t3, t2, t1
+
+
+def shift_tables(ops: OpsConfig, n_steps: int, step_seconds: int, repeat_shifts: bool):
+    """Steps inside a shift, steps where a shift starts, and total shift hours."""
+    steps_per_hour = 3600 // step_seconds
+    shift_on = np.zeros(n_steps, dtype=bool)
+    shift_start = np.zeros(n_steps, dtype=bool)
+    shift_hours = 0.0
+    day_offsets = range(0, n_steps, 24 * steps_per_hour) if repeat_shifts else (0,)
+    for day_start in day_offsets:
+        for start_h, dur_h in ops.shifts:
+            s0 = day_start + int(start_h * steps_per_hour)
+            s1 = day_start + int((start_h + dur_h) * steps_per_hour)
+            if s0 < n_steps:
+                shift_start[s0] = True
+                shift_on[s0:min(s1, n_steps)] = True
+                shift_hours += (min(s1, n_steps) - s0) / steps_per_hour
+    return shift_on, shift_start, shift_hours
 
 
 def build_world(city: CityConfig = CityConfig(), fleet: FleetConfig = FleetConfig(),
@@ -186,24 +216,7 @@ def build_world(city: CityConfig = CityConfig(), fleet: FleetConfig = FleetConfi
     cum[:, -1] = OD_SCALE
     od_flat = (np.arange(C, dtype=np.int64)[:, None] * OD_SCALE + cum).reshape(-1)
 
-    # --- faults ---------------------------------------------------------------
-    t3 = int(fleet.p_fault_incident * rng.U32)
-    t2 = t3 + int(fleet.p_fault_workshop * rng.U32)
-    t1 = t2 + int(fleet.p_fault_onsite * rng.U32)
-
-    # --- shifts -----------------------------------------------------------------
-    shift_on = np.zeros(n_steps, dtype=bool)
-    shift_start = np.zeros(n_steps, dtype=bool)
-    shift_hours = 0.0
-    day_offsets = range(0, n_steps, 24 * steps_per_hour) if repeat_shifts else (0,)
-    for day_start in day_offsets:
-        for start_h, dur_h in ops.shifts:
-            s0 = day_start + int(start_h * steps_per_hour)
-            s1 = day_start + int((start_h + dur_h) * steps_per_hour)
-            if s0 < n_steps:
-                shift_start[s0] = True
-                shift_on[s0:min(s1, n_steps)] = True
-                shift_hours += (min(s1, n_steps) - s0) / steps_per_hour
+    shift_on, shift_start, shift_hours = shift_tables(ops, n_steps, step_s, repeat_shifts)
 
     world = World(
         city=city, fleet=fleet, ops=ops, n_steps=n_steps, step_seconds=step_s,
@@ -212,7 +225,7 @@ def build_world(city: CityConfig = CityConfig(), fleet: FleetConfig = FleetConfi
         dist_m=dist_m.reshape(-1), travel_s=travel_s.reshape(-1),
         trip_permille=trip_permille.reshape(-1), od_flat=od_flat,
         poisson_thr=poisson_thr, forecast_milli=forecast_milli,
-        fault_thr=(t3, t2, t1), shift_on=shift_on, shift_start=shift_start,
+        fault_thr=fault_thresholds(fleet), shift_on=shift_on, shift_start=shift_start,
         shift_hours=shift_hours, scenario_seed=scenario_seed,
     )
     world.init = initial_fleet(world, attract)

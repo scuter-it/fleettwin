@@ -16,7 +16,7 @@ from .world import build_world
 
 
 def run_reference(world, plans_list, scenario_ids):
-    arrays = plan_arrays(plans_list)
+    arrays = plan_arrays(plans_list, step_seconds=world.step_seconds)
     K, M = len(plans_list), len(scenario_ids)
     out = {n: np.zeros((K, M), dtype=np.int64) for n in KPI_NAMES}
     for k in range(K):
@@ -37,9 +37,19 @@ def main(argv=None):
     ap.add_argument("--vehicles", type=int, default=FleetConfig.n_vehicles)
     ap.add_argument("--rings", type=int, default=CityConfig.radius_rings)
     ap.add_argument("--top", type=int, default=10, help="plans to print, by vehicles moved per shift hour")
+    ap.add_argument("--world-model", help="schema-3 world model file (e.g. Milan from SCM)")
+    ap.add_argument("--days", type=int, default=1, help="horizon in days (world model only)")
+    ap.add_argument("--start-weekday", type=int, default=0, help="0 = Monday (world model only)")
+    ap.add_argument("--step-seconds", type=int, default=300, choices=[300, 900],
+                    help="simulation step (world model only)")
     args = ap.parse_args(argv)
 
-    world = build_world(CityConfig(radius_rings=args.rings), FleetConfig(n_vehicles=args.vehicles))
+    if args.world_model:
+        from .world_model import load_world_model
+        world = load_world_model(args.world_model, FleetConfig(n_vehicles=args.vehicles), days=args.days,
+                                 start_weekday=args.start_weekday, step_seconds=args.step_seconds)
+    else:
+        world = build_world(CityConfig(radius_rings=args.rings), FleetConfig(n_vehicles=args.vehicles))
     plans_list = plan_grid() if args.plans == "grid" else [BASELINE]
     scen = np.arange(args.scenarios)
 
@@ -48,7 +58,8 @@ def main(argv=None):
         kpi = run_reference(world, plans_list, scen)
     else:
         from .sim_batched import simulate_batched
-        kpi = simulate_batched(world, plan_arrays(plans_list), scen, device=args.device)["kpi"]
+        kpi = simulate_batched(world, plan_arrays(plans_list, step_seconds=world.step_seconds), scen,
+                               device=args.device)["kpi"]
     elapsed = time.perf_counter() - t0
 
     rows = summarise(kpi, world, [p.name for p in plans_list])
@@ -56,7 +67,8 @@ def main(argv=None):
     rest.sort(key=lambda r: -r["moved_per_shift_h"][0])
     print(f"{world.n_cells} cells, {world.n_vehicles} vehicles, {len(plans_list)} plans x "
           f"{len(scen)} scenarios, {args.backend} on {args.device}: {elapsed:.2f} s")
-    print("Values: mean [p10-p90] over scenarios. Synthetic city: not operational advice.\n")
+    where = "World model " + args.world_model if args.world_model else "Synthetic city"
+    print(f"Values: mean [p10-p90] over scenarios. {where}: not operational advice.\n")
     print(format_table([base] + rest[:args.top]))
 
 
