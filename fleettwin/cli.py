@@ -10,7 +10,7 @@ from dataclasses import replace
 import torch
 
 from .config import CityConfig, FleetConfig, OpsConfig
-from .kpi import format_table, summarise
+from .kpi import OBJECTIVES, Economics, format_table, summarise
 from .plans import BASELINE, plan_arrays, plan_grid
 from .sim_reference import KPI_NAMES, simulate_reference
 from .world import build_world
@@ -46,7 +46,15 @@ def main(argv=None):
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--vehicles", type=int, default=FleetConfig.n_vehicles)
     ap.add_argument("--rings", type=int, default=CityConfig.radius_rings)
-    ap.add_argument("--top", type=int, default=10, help="plans to print, by vehicles moved per shift hour")
+    ap.add_argument("--top", type=int, default=10, help="plans to print, best first by --objective")
+    ap.add_argument("--objective", choices=sorted(OBJECTIVES), default="moved",
+                    help="rank plans by vehicles moved per shift hour, share of requests served, "
+                         "rides per vehicle per day (turnover) or monthly margin")
+    ap.add_argument("--revenue-per-ride", type=float, metavar="EUR",
+                    help="average ride revenue; turns on the revenue, cost and margin columns")
+    ap.add_argument("--cost-per-shift-hour", type=float, default=0.0, metavar="EUR",
+                    help="logistics cost per shift hour (operator, mechanic and van together)")
+    ap.add_argument("--cost-per-van-km", type=float, default=0.0, metavar="EUR")
     ap.add_argument("--world-model", help="schema-3 world model file (e.g. Milan from SCM)")
     ap.add_argument("--days", type=int, default=1, help="horizon in days (world model only)")
     ap.add_argument("--start-weekday", type=int, default=0, help="0 = Monday (world model only)")
@@ -58,6 +66,11 @@ def main(argv=None):
     ap.add_argument("--consumption-permille-per-km", type=float, help="state of charge used per km")
     ap.add_argument("--min-rentable-permille", type=int, help="below this a vehicle cannot be rented")
     args = ap.parse_args(argv)
+    if args.objective == "margin" and args.revenue_per_ride is None:
+        ap.error("--objective margin needs --revenue-per-ride (and the logistics costs)")
+    econ = None
+    if args.revenue_per_ride is not None:
+        econ = Economics(args.revenue_per_ride, args.cost_per_shift_hour, args.cost_per_van_km)
 
     fleet = FleetConfig(n_vehicles=args.vehicles)
     if args.consumption_permille_per_km is not None:
@@ -88,13 +101,14 @@ def main(argv=None):
                                device=args.device)["kpi"]
     elapsed = time.perf_counter() - t0
 
-    rows = summarise(kpi, world, [p.name for p in plans_list])
+    rows = summarise(kpi, world, [p.name for p in plans_list], econ)
     base, rest = rows[0], rows[1:]
-    rest.sort(key=lambda r: -r["moved_per_shift_h"][0])
+    rest.sort(key=lambda r: -r[OBJECTIVES[args.objective]][0])
     print(f"{world.n_cells} cells, {world.n_vehicles} vehicles, {len(plans_list)} plans x "
           f"{len(scen)} scenarios, {args.backend} on {args.device}: {elapsed:.2f} s")
     where = "World model " + args.world_model if args.world_model else "Synthetic city"
-    print(f"Values: mean [p10-p90] over scenarios. {where}: not operational advice.\n")
+    print(f"Values: mean [p10-p90] over scenarios. {where}: not operational advice.")
+    print(f"First row: baseline plan; then the best plans by {args.objective}.\n")
     print(format_table([base] + rest[:args.top]))
 
 
