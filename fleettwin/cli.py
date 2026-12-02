@@ -5,10 +5,11 @@
 
 import argparse
 import time
+from dataclasses import replace
 
 import torch
 
-from .config import CityConfig, FleetConfig
+from .config import CityConfig, FleetConfig, OpsConfig
 from .kpi import format_table, summarise
 from .plans import BASELINE, plan_arrays, plan_grid
 from .sim_reference import KPI_NAMES, simulate_reference
@@ -28,6 +29,15 @@ def run_reference(world, plans_list, scenario_ids):
     return out
 
 
+def parse_shift(text: str) -> tuple:
+    """"17:6" -> (17.0, 6.0): start hour and duration in hours."""
+    start, hours = text.split(":")
+    start, hours = float(start), float(hours)
+    if not (0 <= start < 24 and 0 < hours <= 24):
+        raise argparse.ArgumentTypeError(f"invalid shift {text!r}: expected START:HOURS")
+    return start, hours
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--plans", choices=["grid", "baseline"], default="grid")
@@ -42,14 +52,30 @@ def main(argv=None):
     ap.add_argument("--start-weekday", type=int, default=0, help="0 = Monday (world model only)")
     ap.add_argument("--step-seconds", type=int, default=300, choices=[300, 900],
                     help="simulation step (world model only)")
+    ap.add_argument("--shift", action="append", metavar="START:HOURS",
+                    help="operator shift, e.g. 17:6 for 17:00-23:00; repeat for several shifts a day")
+    ap.add_argument("--van-batteries", type=int, help="vehicle battery sets per van load")
+    ap.add_argument("--consumption-permille-per-km", type=float, help="state of charge used per km")
+    ap.add_argument("--min-rentable-permille", type=int, help="below this a vehicle cannot be rented")
     args = ap.parse_args(argv)
+
+    fleet = FleetConfig(n_vehicles=args.vehicles)
+    if args.consumption_permille_per_km is not None:
+        fleet = replace(fleet, consumption_permille_per_km=args.consumption_permille_per_km)
+    if args.min_rentable_permille is not None:
+        fleet = replace(fleet, min_rentable_permille=args.min_rentable_permille)
+    ops = OpsConfig()
+    if args.shift:
+        ops = replace(ops, shifts=tuple(parse_shift(s) for s in args.shift))
+    if args.van_batteries is not None:
+        ops = replace(ops, battery_capacity=args.van_batteries)
 
     if args.world_model:
         from .world_model import load_world_model
-        world = load_world_model(args.world_model, FleetConfig(n_vehicles=args.vehicles), days=args.days,
+        world = load_world_model(args.world_model, fleet, ops, days=args.days,
                                  start_weekday=args.start_weekday, step_seconds=args.step_seconds)
     else:
-        world = build_world(CityConfig(radius_rings=args.rings), FleetConfig(n_vehicles=args.vehicles))
+        world = build_world(CityConfig(radius_rings=args.rings), fleet, ops)
     plans_list = plan_grid() if args.plans == "grid" else [BASELINE]
     scen = torch.arange(args.scenarios)
 

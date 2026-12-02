@@ -120,3 +120,42 @@ def test_invalid_world_models_are_rejected(tmp_path, override, message):
     write_model(path, irregular_cells(), **override)
     with pytest.raises(ValueError, match=message):
         load_world_model(path)
+
+
+def test_initial_vehicles_place_the_fleet_in_proportion(tmp_path):
+    from fleettwin.world import allocate_vehicles
+
+    cells = irregular_cells()
+    weights = torch.zeros(len(cells), dtype=F64)
+    weights[[2, 5, 9]] = torch.tensor([3.0, 1.0, 0.5], dtype=F64)
+    path = tmp_path / "start.npz"
+    write_model(path, cells, initial_vehicles=weights)
+    a = load_world_model(path, FleetConfig(n_vehicles=9))
+    b = load_world_model(path, FleetConfig(n_vehicles=9))
+    assert torch.equal(a.init["cell"], b.init["cell"])            # no randomness in placement
+    counts = torch.bincount(a.init["cell"], minlength=len(cells))
+    assert counts[[2, 5, 9]].tolist() == [6, 2, 1] and counts.sum() == 9
+    assert allocate_vehicles(torch.tensor([1.0, 1.0, 1.0]), 4).tolist() == [0, 0, 1, 2]
+
+
+@pytest.mark.parametrize("bad", [torch.zeros(16, dtype=F64), -torch.ones(16, dtype=F64),
+                                 torch.ones(15, dtype=F64)])
+def test_invalid_initial_vehicles_are_rejected(tmp_path, bad):
+    path = tmp_path / "bad.npz"
+    write_model(path, irregular_cells(), initial_vehicles=bad)
+    with pytest.raises(ValueError, match="initial_vehicles"):
+        load_world_model(path)
+
+
+def test_cli_sets_shift_batteries_and_battery_use(model_path, capsys):
+    from fleettwin.cli import main, parse_shift
+
+    assert parse_shift("17:6") == (17.0, 6.0)
+    with pytest.raises(Exception):
+        parse_shift("25:2")
+    main(["--world-model", str(model_path), "--plans", "baseline", "--scenarios", "2", "--vehicles", "20",
+          "--shift", "17:6", "--van-batteries", "25", "--consumption-permille-per-km", "11.7",
+          "--min-rentable-permille", "100"])
+    assert "baseline" in capsys.readouterr().out
+    world = load_world_model(model_path, ops=OpsConfig(shifts=((17.0, 6.0),)))
+    assert int(world.shift_start.nonzero()[0]) == 17 * 12 and int(world.shift_on.sum()) == 6 * 12

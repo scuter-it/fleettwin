@@ -233,13 +233,37 @@ def build_world(city: CityConfig = CityConfig(), fleet: FleetConfig = FleetConfi
     return world
 
 
-def initial_fleet(world: World, attract: torch.Tensor) -> dict:
-    """Known fleet state at planning time (same for every plan and scenario)."""
+def allocate_vehicles(weights: torch.Tensor, n: int) -> torch.Tensor:
+    """Cells of n vehicles spread in proportion to weights, without randomness.
+
+    Largest-remainder rounding: each cell gets floor(n * share) vehicles, and the vehicles left
+    go to the cells with the largest fractional parts (ties to the lower cell index).
+    """
+    share = weights.double() / weights.double().sum()
+    exact = share * n
+    count = torch.floor(exact).long()
+    left = n - int(count.sum())
+    if left:
+        order = sorted(range(len(weights)), key=lambda c: (-(float(exact[c]) - int(count[c])), c))
+        count[torch.tensor(order[:left])] += 1
+    return torch.repeat_interleave(torch.arange(len(weights)), count)
+
+
+def initial_fleet(world: World, attract: torch.Tensor, cell_weights: torch.Tensor | None = None) -> dict:
+    """Known fleet state at planning time (same for every plan and scenario).
+
+    Vehicles are placed in proportion to cell_weights when given (for example the observed mean
+    number of rentable vehicles per cell at the start of the horizon), otherwise drawn half from
+    the demand attraction and half uniformly over the cells.
+    """
     f = world.fleet
     gen = torch.Generator().manual_seed(f.seed)
     V, C = f.n_vehicles, world.n_cells
-    placement = 0.5 * attract + 0.5 / C
-    cell = torch.multinomial(placement, V, replacement=True, generator=gen)
+    if cell_weights is not None:
+        cell = allocate_vehicles(cell_weights, V)
+    else:
+        placement = 0.5 * attract + 0.5 / C
+        cell = torch.multinomial(placement, V, replacement=True, generator=gen)
     soc = torch.randint(f.initial_soc_min, f.initial_soc_max + 1, (V,), generator=gen)
     max_idle = int(f.initial_idle_hours_max * 3600 / world.step_seconds)
     idle = torch.randint(0, max_idle + 1, (V,), generator=gen)
