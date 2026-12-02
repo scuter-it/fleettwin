@@ -55,7 +55,8 @@ counter-based random numbers:
 - destinations, durations and faults.
 
 Fleet size, battery, fault rates and shifts still come from `FleetConfig` and
-`OpsConfig`. `OpsConfig.van_speed_kmh` is unused, because travel times come
+`OpsConfig`; the CLI sets the main ones (`--shift`, `--van-batteries`,
+`--consumption-permille-per-km`, `--min-rentable-permille`). `OpsConfig.van_speed_kmh` is unused, because travel times come
 from the file. Of `CityConfig`, only the scenario settings are used.
 
 ### Cells
@@ -76,6 +77,7 @@ Cell `i` is `cells[i]`, an H3 index. Every per-cell array uses that order.
 | `trip_distance_m` | `[C, C]` | `World.trip_permille` | Battery use per trip |
 | `trip_duration_s` | `[Q, C, C]` | `World.trip_duration_steps` | Trip duration quantiles |
 | `source_json` | str | `World.source` | Origin of each layer: `observed`, `assumed` or `learned_synthetic` |
+| `initial_vehicles` (optional) | `[C]` float | `World.init["cell"]` | Where the fleet starts: vehicles are placed in proportion to these weights, without randomness (largest remainder). Without it, half follow demand and half are spread uniformly at random |
 
 The attribute list in `feature_names` is defined by the producer. For the SCM
 Milan model, it has 32 attributes:

@@ -197,5 +197,10 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
         source=json.loads(src["source_json"]) if "source_json" in src else None,
         **tables,
     )
-    world.init = initial_fleet(world, attract)
+    start = src.get("initial_vehicles")
+    if start is not None:
+        if (not isinstance(start, torch.Tensor) or start.shape != (C,) or not torch.isfinite(start).all()
+                or (start < 0).any() or start.sum() <= 0):
+            raise ValueError("Invalid initial_vehicles: expected [cells] non-negative weights")
+    world.init = initial_fleet(world, attract, start)
     return world
