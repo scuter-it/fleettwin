@@ -80,7 +80,13 @@ def test_horizon_spans_weekday_and_weekend(model_path):
     assert set(world.od_band_by_step[96:].tolist()) == {4, 5, 6, 7}
 
 
-def test_batched_matches_reference_on_a_world_model(model_path):
+CUDA = pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device")
+
+
+@pytest.mark.parametrize("mode,device", [("early", "cpu"), ("masked", "cpu"),
+                                         pytest.param("graph", "cuda", marks=CUDA)])
+def test_batched_matches_reference_on_a_world_model(model_path, mode, device):
+    """Five-minute steps, OD bands that change during the day, timed trips, a shift change."""
     from fleettwin.sim_batched import simulate_batched
 
     world = load_world_model(
@@ -91,7 +97,8 @@ def test_batched_matches_reference_on_a_world_model(model_path):
     plans_list = [BASELINE] + plan_grid()[1:4]
     arrays = plan_arrays(plans_list, step_seconds=world.step_seconds)
     scenarios = torch.tensor([0, 3, 11])
-    out = simulate_batched(world, arrays, scenarios, device="cpu", chunk_scenarios=2)
+    assert len(set(world.od_band_by_step.tolist())) > 1 and int(world.shift_start.sum()) == 1
+    out = simulate_batched(world, arrays, scenarios, device=device, chunk_scenarios=2, mode=mode)
     for k in range(len(plans_list)):
         plan = {n: a[k] for n, a in arrays.items()}
         for j, m in enumerate(scenarios):
