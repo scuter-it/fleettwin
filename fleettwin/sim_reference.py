@@ -20,7 +20,7 @@ from .world import OD_SCALE, World
 
 INF = 1 << 62
 KPI_NAMES = ("requests", "served", "lost", "swaps", "repairs", "relocated", "recovered",
-             "reloads", "jobs", "op_m", "low_battery_steps")
+             "reloads", "jobs", "op_m", "low_battery_steps", "in_service_steps")
 
 
 def _key_unique(values, V, vidx):
@@ -183,6 +183,8 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
 
         # ---------------- rentals ----------------
         avail = ((fault == 0) | (fault == 2)) & (soc >= min_rent) & (busy <= t)
+        # In service = rentable now or on a ride (the turnover denominator).
+        in_service = (avail | (trip_destination >= 0)) if timed else avail
         demand_steps = t * draws_per_step + substeps
         u = rng.counter_hash(world.scenario_seed, rng.DEMAND, m, demand_steps, cidx)
         thr = world.poisson_thr[variant, demand_steps[:, 0]]
@@ -229,6 +231,7 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
         k["served"] += served
         k["lost"] += req - served
         k["low_battery_steps"] += int((soc < min_rent).sum())
+        k["in_service_steps"] += int(in_service.sum())
 
     state = {"cell": cell, "soc": soc, "idle": idle, "fault": fault, "busy": busy}
     if timed:

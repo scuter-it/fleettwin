@@ -300,6 +300,8 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
         # ---------------- rentals ----------------
         with nvtx(f"rent_t{label}", nvtx_on):
             avail = ((fault == 0) | (fault == 2)) & (soc >= min_rent) & (busy <= t)
+            # In service = rentable now or on a ride (the turnover denominator).
+            in_service = (avail | (trip_destination >= 0)) if timed else avail
             demand_steps = t * draws_per_step + substeps
             u = rng.counter_hash(seed, rng.DEMAND, m_t[:, None], demand_steps[:, None], cidx)
             thr = tb.pthr[variant[:, None], demand_steps]
@@ -352,6 +354,7 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
             k["served"] += served
             k["lost"] += req - served
             k["low_battery_steps"] += (soc < min_rent).sum(1)
+            k["in_service_steps"] += in_service.sum(1)
 
         s.update(cell=cell, soc=soc, idle=idle, fault=fault, busy=busy,
                  op_cell=op_cell, op_free=op_free, batteries=batteries)

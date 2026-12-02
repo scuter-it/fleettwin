@@ -17,6 +17,15 @@ A single operator with one van works in shifts. Tasks follow today's single-pass
 
 Within a priority class the operator takes the nearest task. A softer variant trades class against distance. Plans are variants of these thresholds and choices; `fleettwin.plans.plan_grid()` builds 36 of them, with the baseline first.
 
+### What a plan is judged on
+
+Each (plan, scenario) run reports operational metrics (vehicles moved and interventions per shift hour, share of requests served, requests lost, operator km, low-battery vehicle-hours) and two business objectives:
+
+- **Turnover:** rides per in-service vehicle per day. A vehicle is in service when it can be rented or is on a ride.
+- **Margin:** ride revenue minus logistics cost, per 30-day month. It needs the operator's money values (`--revenue-per-ride`, `--cost-per-shift-hour` for operator, mechanic and van together, `--cost-per-van-km`). Without them the money columns are left out; there are no default prices.
+
+`--objective moved|service|turnover|margin` chooses which one ranks the plans.
+
 Demand is Poisson per H3 cell and 15-minute step, with scenario-level demand levels and an optional event spike at a venue. Trip destinations follow a gravity-style origin-destination model. Rentals match requests to available vehicles in the same cell, most-charged first. See [docs/model.md](docs/model.md) for the full model and its simplifications.
 
 ## City world model input
@@ -115,6 +124,7 @@ pip install -e ".[dev]"
 pytest                                   # equivalence and invariant tests
 python -m fleettwin.cli --backend reference --scenarios 16
 python -m fleettwin.cli --backend torch --device cuda --scenarios 1024
+python -m fleettwin.cli --objective turnover          # rank plans by rides per vehicle per day
 ```
 
 ## Docker
