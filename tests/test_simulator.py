@@ -36,12 +36,26 @@ def reference_grid(world, plans, scenarios):
     return res
 
 
-def test_batched_matches_reference(world):
+CUDA = pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device")
+MODES_AND_DEVICES = [("early", "cpu"), ("masked", "cpu"),
+                     pytest.param("masked", "cuda", marks=CUDA), pytest.param("graph", "cuda", marks=CUDA)]
+
+
+def test_the_test_world_crosses_shift_changes(world):
+    """Two shifts a day: every mode is checked across shift starts and ends."""
+    assert int(world.shift_start.sum()) == 2
+    changes = (world.shift_on[1:] != world.shift_on[:-1]).sum()
+    assert int(changes) == 4
+
+
+@pytest.mark.parametrize("mode,device", MODES_AND_DEVICES)
+def test_batched_matches_reference(world, mode, device):
     from fleettwin.sim_batched import simulate_batched
 
     scenarios = torch.tensor([0, 1, 2, 3, 17, 42])
     ref = reference_grid(world, PLANS, scenarios)
-    out = simulate_batched(world, plan_arrays(PLANS), scenarios, device="cpu", chunk_scenarios=4)
+    out = simulate_batched(world, plan_arrays(PLANS), scenarios, device=device, chunk_scenarios=4,
+                           mode=mode)
     for (k, j), r in ref.items():
         for n in KPI_NAMES:
             assert out["kpi"][n][k, j] == r["kpi"][n], (PLANS[k].name, int(scenarios[j]), n)
@@ -49,16 +63,26 @@ def test_batched_matches_reference(world):
             assert torch.equal(out["state"][n][k, j], v), f"{n} k={k} j={j}"
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device")
-def test_cpu_and_cuda_match(world):
+@CUDA
+@pytest.mark.parametrize("mode", ["early", "masked", "graph"])
+def test_cpu_and_cuda_match(world, mode):
     from fleettwin.sim_batched import simulate_batched
 
     arrays, scenarios = plan_arrays(PLANS), torch.arange(8)
     cpu = simulate_batched(world, arrays, scenarios, device="cpu")
-    gpu = simulate_batched(world, arrays, scenarios, device="cuda")
+    gpu = simulate_batched(world, arrays, scenarios, device="cuda", mode=mode, track_spatial=True)
     for part in ("kpi", "state"):
         for n, v in cpu[part].items():
             assert torch.equal(v, gpu[part][n]), (part, n)
+
+
+def test_graph_mode_needs_cuda_and_modes_are_checked(world):
+    from fleettwin.sim_batched import simulate_batched
+
+    with pytest.raises(ValueError, match="CUDA"):
+        simulate_batched(world, plan_arrays(PLANS), [0], device="cpu", mode="graph")
+    with pytest.raises(ValueError, match="mode"):
+        simulate_batched(world, plan_arrays(PLANS), [0], device="cpu", mode="fast")
 
 
 def test_every_task_type_is_exercised(world):

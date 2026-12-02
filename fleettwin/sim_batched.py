@@ -4,13 +4,22 @@ Every state tensor has shape [B, V] with B = K * M (plan-major:
 b = k * M + m). The semantics match sim_reference.py exactly; the
 equivalence test checks every KPI and the final state.
 
-The code is deliberately unoptimised (v0.1): one Python loop over 96
-steps and, inside shifts, a bounded loop over operator jobs, each
-launching many small kernels. Profiling and removing this overhead is the
-work planned for the hackathon.
+One simulation step is one call of `step`. Three modes run the same step:
+
+- "early": the v0.1 loop. Inside shifts the operator-jobs loop stops as soon
+  as no row has a job left, which needs a host check every iteration.
+- "masked": the operator-jobs loop always runs max_jobs_per_step iterations.
+  Rows without a job are left unchanged, so results are identical; there is
+  no host check, at the cost of some extra work.
+- "graph" (CUDA only): the masked step is captured once as a CUDA graph per
+  step kind (shift start, shift on, OD band) and replayed for every step.
+  The step index lives in a device tensor that advances before each replay,
+  so random numbers and time-dependent tables follow the step, and the
+  state is updated in place so it carries forward.
 """
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 import torch
 
@@ -19,6 +28,7 @@ from .sim_reference import KPI_NAMES
 from .world import OD_SCALE, World
 
 INF = 1 << 62
+MODES = ("early", "masked", "graph")
 
 
 @contextmanager
@@ -50,21 +60,27 @@ class DeviceTables:
 
 def simulate_batched(world: World, plans: dict, scenario_ids, device="cpu",
                      chunk_scenarios: int | None = None, tables: DeviceTables | None = None,
-                     *, track_spatial: bool = False) -> dict:
+                     *, track_spatial: bool = False, mode: str = "early") -> dict:
     """Simulate every plan in `plans` (from plan_arrays) under every scenario id.
 
     Returns KPI tensors of shape [K, M] (int64, on the CPU). Scenarios can be processed
     in chunks to bound memory; chunks are independent, which is also how the
     work will be split across GPUs. track_spatial also returns lost requests
-    by elapsed hour and cell as a [K, M, H, C] int64 tensor.
+    by elapsed hour and cell as a [K, M, H, C] int64 tensor. mode is one of
+    MODES (see the module docstring); every mode gives identical results.
     """
     scenario_ids = torch.as_tensor(scenario_ids, dtype=torch.int64)
     device = torch.device(device)
+    if mode not in MODES:
+        raise ValueError(f"mode must be one of {MODES}")
+    if mode == "graph" and device.type != "cuda":
+        raise ValueError('mode="graph" needs a CUDA device')
     tables = tables or DeviceTables(world, device)
     chunk = chunk_scenarios or len(scenario_ids)
     parts = []
     for i in range(0, len(scenario_ids), chunk):
-        parts.append(_simulate_chunk(world, plans, scenario_ids[i:i + chunk], device, tables, track_spatial))
+        parts.append(_simulate_chunk(world, plans, scenario_ids[i:i + chunk], device, tables,
+                                     track_spatial, mode))
     kpi = {n: torch.cat([p["kpi"][n] for p in parts], dim=1) for n in KPI_NAMES}
     state = {n: torch.cat([p["state"][n] for p in parts], dim=1) for n in parts[0]["state"]}
     output = {"kpi": kpi, "state": state}
@@ -73,7 +89,28 @@ def simulate_batched(world: World, plans: dict, scenario_ids, device="cpu",
     return output
 
 
-def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial: bool) -> dict:
+@dataclass(frozen=True)
+class StepKind:
+    """What changes the code path of a step: shift start, shift on, OD band (-1 = single table)."""
+    shift_start: bool
+    shift_on: bool
+    band: int
+
+
+def step_kinds(world: World) -> list:
+    bands = (world.od_band_by_step.tolist() if world.od_band_by_step is not None
+             else [-1] * world.n_steps)
+    return [StepKind(bool(world.shift_start[t]), bool(world.shift_on[t]), int(bands[t]))
+            for t in range(world.n_steps)]
+
+
+def _row(table, t):
+    """table[t] for a Python int or a 0-d device tensor, without a host sync."""
+    return table[t] if isinstance(t, int) else table.index_select(0, t.reshape(1))[0]
+
+
+def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial: bool,
+                    mode: str = "early") -> dict:
     C, V, T, S = world.n_cells, world.n_vehicles, world.n_steps, world.step_seconds
     ops, fl = world.ops, world.fleet
     K, M = len(plans["mand"]), len(scen)
@@ -102,42 +139,53 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
     def pick(x, idx):  # x[b, idx[b]]
         return x.gather(1, idx[:, None]).squeeze(1)
 
-    cell = tb.init["cell"][None, :].repeat(B, 1)
-    soc = tb.init["soc"][None, :].repeat(B, 1)
-    idle = tb.init["idle"][None, :].repeat(B, 1)
-    fault = tb.init["fault"][None, :].repeat(B, 1)
-    busy = tb.init["busy"][None, :].repeat(B, 1)
     timed = tb.trip_steps is not None
-    trip_destination = torch.full_like(cell, -1) if timed else None
     draws_per_step = world.demand_steps_per_step
     substeps = torch.arange(draws_per_step, **i64)
-
-    op_cell = torch.full((B,), world.depot, **i64)
-    op_free = torch.zeros(B, **i64)
-    batteries = torch.full((B,), ops.battery_capacity, **i64)
-    k = {n: torch.zeros(B, **i64) for n in KPI_NAMES}
     arange_v = torch.arange(V, **i64).repeat(B, 1)
 
+    # State carried from step to step. step() rebinds the entries of this dict.
+    s = {
+        "cell": tb.init["cell"][None, :].repeat(B, 1),
+        "soc": tb.init["soc"][None, :].repeat(B, 1),
+        "idle": tb.init["idle"][None, :].repeat(B, 1),
+        "fault": tb.init["fault"][None, :].repeat(B, 1),
+        "busy": tb.init["busy"][None, :].repeat(B, 1),
+        "op_cell": torch.full((B,), world.depot, **i64),
+        "op_free": torch.zeros(B, **i64),
+        "batteries": torch.full((B,), ops.battery_capacity, **i64),
+    }
+    if timed:
+        s["trip_destination"] = torch.full_like(s["cell"], -1)
+    # Accumulators, only ever updated in place.
+    k = {n: torch.zeros(B, **i64) for n in KPI_NAMES}
     lost_by_hour = (torch.zeros(B, (T * S + 3599) // 3600, C, **i64)
                     if track_spatial else None)
-    for t in range(T):
+
+    def step(s, t, kind: StepKind, early_exit: bool, nvtx_on: bool):
+        """Advance the state in s by one step. t is a Python int or a 0-d int64 device tensor."""
+        cell, soc, idle, fault, busy = s["cell"], s["soc"], s["idle"], s["fault"], s["busy"]
+        op_cell, op_free, batteries = s["op_cell"], s["op_free"], s["batteries"]
+        trip_destination = s.get("trip_destination")
         step_start, step_end = t * S, (t + 1) * S
+        label = t if isinstance(t, int) else "graph"  # never format a device tensor
         if timed:
             arrived = (trip_destination >= 0) & (busy <= t)
             cell = torch.where(arrived, trip_destination, cell)
             trip_destination = torch.where(arrived, -1, trip_destination)
             idle = torch.where(arrived, 0, idle)
-        if world.shift_start[t]:
+        if kind.shift_start:
             op_cell.fill_(world.depot)
             batteries.fill_(ops.battery_capacity)
             op_free = torch.clamp(op_free, min=step_start)
 
         # ---------------- field operations ----------------
-        if world.shift_on[t]:
-            with nvtx(f"ops_t{t}", use_nvtx):
+        if kind.shift_on:
+            with nvtx(f"ops_t{label}", nvtx_on):
+                fc_t = _row(tb.fc, t)
                 for _ in range(ops.max_jobs_per_step):
                     active = op_free < step_end
-                    if not bool(active.any()):
+                    if early_exit and not bool(active.any()):
                         break
                     start = torch.clamp(op_free, min=step_start)
                     free = busy <= t
@@ -182,7 +230,7 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
                     counts = torch.zeros(B, C + 1, **i64).scatter_add_(
                         1, torch.where(avail, cell, C), torch.ones_like(cell))[:, :C]
                     key_c = torch.where(tb.in_centre[None, :], counts * C + cidx, INF)
-                    key_d = (10**9 - (tb.fc[t][None, :] - 1000 * counts)) * C + cidx
+                    key_d = (10**9 - (fc_t[None, :] - 1000 * counts)) * C + cidx
                     target = torch.where(P["target"][:, 0] == 0, key_c.argmin(1), key_d.argmin(1))
                     drop = torch.where(is_inc, world.workshop, target)
                     last = torch.where(has_q, q_cell, p_cell)
@@ -250,7 +298,7 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
                     k["op_m"] += torch.where(has_job, meters, 0)
 
         # ---------------- rentals ----------------
-        with nvtx(f"rent_t{t}", use_nvtx):
+        with nvtx(f"rent_t{label}", nvtx_on):
             avail = ((fault == 0) | (fault == 2)) & (soc >= min_rent) & (busy <= t)
             demand_steps = t * draws_per_step + substeps
             u = rng.counter_hash(seed, rng.DEMAND, m_t[:, None], demand_steps[:, None], cidx)
@@ -269,10 +317,14 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
 
             if track_spatial:
                 served_by_cell = torch.zeros_like(demand).scatter_add_(1, cell, rented.long())
-                lost_by_hour[:, step_start // 3600] += demand - served_by_cell
+                if isinstance(t, int):
+                    lost_by_hour[:, step_start // 3600] += demand - served_by_cell
+                else:
+                    lost_by_hour.index_add_(1, (step_start // 3600).reshape(1),
+                                            (demand - served_by_cell)[:, None, :])
 
             u_dest = rep(rng.counter_hash(seed, rng.DEST, m_t, t * draws_per_step, vidx) >> 2)
-            od = tb.od if world.od_band_by_step is None else tb.od[int(world.od_band_by_step[t])]
+            od = tb.od if kind.band < 0 else tb.od[kind.band]
             dest = torch.searchsorted(od, cell * OD_SCALE + u_dest, right=True) - cell * C
             cons = at(tb.trip, cell, dest)
             uf = rep(rng.counter_hash(seed, rng.FAULT, m_t, t * draws_per_step, vidx))
@@ -301,12 +353,68 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
             k["lost"] += req - served
             k["low_battery_steps"] += (soc < min_rent).sum(1)
 
+        s.update(cell=cell, soc=soc, idle=idle, fault=fault, busy=busy,
+                 op_cell=op_cell, op_free=op_free, batteries=batteries)
+        if timed:
+            s["trip_destination"] = trip_destination
+
+    kinds = step_kinds(world)
+    if mode == "graph":
+        accumulators = list(k.values()) + ([lost_by_hour] if track_spatial else [])
+        _replay_graphs(step, s, accumulators, kinds, device, use_nvtx)
+    else:
+        for t in range(T):
+            step(s, t, kinds[t], early_exit=(mode == "early"), nvtx_on=use_nvtx)
+
     to_cpu = lambda x: x.reshape(K, M, *x.shape[1:]).cpu()
-    state = {"cell": cell, "soc": soc, "idle": idle, "fault": fault, "busy": busy}
+    state = {n: s[n] for n in ("cell", "soc", "idle", "fault", "busy")}
     if timed:
-        state["trip_destination"] = trip_destination
+        state["trip_destination"] = s["trip_destination"]
     output = {"kpi": {n: to_cpu(v) for n, v in k.items()},
               "state": {n: to_cpu(v) for n, v in state.items()}}
     if track_spatial:
         output["lost_by_hour_cell"] = to_cpu(lost_by_hour)
     return output
+
+
+def _replay_graphs(step, s: dict, accumulators: list, kinds: list, device, use_nvtx: bool):
+    """Run every step by replaying one CUDA graph per step kind.
+
+    The tensors in s become static buffers: each captured step writes its new state
+    back into them, so the state carries forward from one replay to the next. The
+    step index is a 0-d device tensor filled before each replay, so random numbers
+    and time-dependent tables advance with it. Capture needs a warm-up run, which
+    changes the buffers; they are restored before the first real step.
+    """
+    t_dev = torch.zeros((), dtype=torch.int64, device=device)
+    saved = [v.clone() for v in s.values()] + [a.clone() for a in accumulators]
+
+    def captured_step(kind):
+        work = dict(s)
+        step(work, t_dev, kind, early_exit=False, nvtx_on=False)
+        for n, v in s.items():
+            v.copy_(work[n])
+
+    unique = list(dict.fromkeys(kinds))
+    side = torch.cuda.Stream(device)
+    side.wait_stream(torch.cuda.current_stream(device))
+    with torch.cuda.stream(side):
+        for kind in unique:
+            captured_step(kind)
+    torch.cuda.current_stream(device).wait_stream(side)
+
+    # One memory pool for every graph: they never run concurrently, and each one copies
+    # its results into the state buffers (outside the pool) before it ends.
+    graphs, pool = {}, torch.cuda.graph_pool_handle()
+    for kind in unique:
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g, pool=pool):
+            captured_step(kind)
+        graphs[kind] = g
+
+    for v, init in zip(list(s.values()) + accumulators, saved):
+        v.copy_(init)
+    for t, kind in enumerate(kinds):
+        t_dev.fill_(t)
+        with nvtx(f"step_t{t}", use_nvtx):
+            graphs[kind].replay()

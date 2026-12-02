@@ -5,6 +5,11 @@ Examples
     python benchmarks/bench.py --backend torch --device cuda --plans 36 --scenarios 64,256,1024
     nsys profile -t cuda,nvtx -o fleettwin python benchmarks/bench.py --backend torch \
         --device cuda --plans 36 --scenarios 256 --repeat 1
+    python benchmarks/bench.py --backend torch --device cuda --modes early,masked,graph \
+        --world-model world_model.npz --step-seconds 300 --scenarios 256,1024
+
+--modes compares the batched simulator's modes on the same scenarios (see
+fleettwin/sim_batched.py); every mode gives identical results.
 
 The reference runs one (plan, scenario) pair at a time, so its time grows
 linearly with K x M; --reference-pairs caps how many pairs are timed and the
@@ -30,7 +35,7 @@ from fleettwin.world import build_world  # noqa: E402
 
 
 def bench_reference(world, plans, scen, max_pairs):
-    arrays = plan_arrays(plans)
+    arrays = plan_arrays(plans, step_seconds=world.step_seconds)
     pairs = [(k, int(m)) for k in range(len(plans)) for m in scen][:max_pairs]
     t0 = time.perf_counter()
     for k, m in pairs:
@@ -38,18 +43,19 @@ def bench_reference(world, plans, scen, max_pairs):
     return time.perf_counter() - t0, len(pairs)
 
 
-def bench_torch(world, plans, scen, device, chunk, repeat):
+def bench_torch(world, plans, scen, device, chunk, repeat, mode="early"):
     from fleettwin.sim_batched import DeviceTables, simulate_batched
 
     tables = DeviceTables(world, device)
-    arrays = plan_arrays(plans)
-    simulate_batched(world, arrays, scen[:2], device=device, tables=tables)  # warm-up
+    arrays = plan_arrays(plans, step_seconds=world.step_seconds)
+    simulate_batched(world, arrays, scen[:2], device=device, tables=tables, mode=mode)  # warm-up
     times = []
     for _ in range(repeat):
         if str(device).startswith("cuda"):
             torch.cuda.synchronize()
         t0 = time.perf_counter()
-        simulate_batched(world, arrays, scen, device=device, chunk_scenarios=chunk, tables=tables)
+        simulate_batched(world, arrays, scen, device=device, chunk_scenarios=chunk, tables=tables,
+                         mode=mode)
         if str(device).startswith("cuda"):
             torch.cuda.synchronize()
         times.append(time.perf_counter() - t0)
@@ -76,20 +82,34 @@ def main():
     ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--reference-pairs", type=int, default=64)
     ap.add_argument("--out", default="results/bench.jsonl")
+    ap.add_argument("--modes", default="early", help="comma-separated batched modes: early, masked, graph")
+    ap.add_argument("--world-model", help="schema-3 world model file instead of the synthetic city")
+    ap.add_argument("--days", type=int, default=1, help="horizon in days (world model only)")
+    ap.add_argument("--step-seconds", type=int, default=300, choices=[300, 900],
+                    help="simulation step (world model only)")
     args = ap.parse_args()
 
-    world = build_world(CityConfig(radius_rings=args.rings), FleetConfig(n_vehicles=args.vehicles))
+    if args.world_model:
+        from fleettwin.world_model import load_world_model
+        world = load_world_model(args.world_model, FleetConfig(n_vehicles=args.vehicles),
+                                 days=args.days, step_seconds=args.step_seconds)
+    else:
+        world = build_world(CityConfig(radius_rings=args.rings), FleetConfig(n_vehicles=args.vehicles))
+    modes = ["early"] if args.backend == "reference" else args.modes.split(",")
     plans = tile_plans(plan_grid(), args.plans)
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
 
-    for M in [int(x) for x in args.scenarios.split(",")]:
+    for M, mode in [(int(x), mode) for x in args.scenarios.split(",") for mode in modes]:
         scen = torch.arange(M)
         if args.backend == "reference":
             secs, pairs = bench_reference(world, plans, scen, args.reference_pairs)
         else:
-            secs, pairs = bench_torch(world, plans, scen, args.device, args.chunk, args.repeat)
+            secs, pairs = bench_torch(world, plans, scen, args.device, args.chunk, args.repeat, mode)
         rec = {
-            "backend": args.backend, "device": args.device, "plans": args.plans, "scenarios": M,
+            "backend": args.backend, "device": args.device, "mode": mode,
+            "plans": args.plans, "scenarios": M,
+            "world": os.path.basename(args.world_model) if args.world_model else "synthetic",
+            "step_seconds": world.step_seconds,
             "vehicles": world.n_vehicles, "cells": world.n_cells, "steps": world.n_steps,
             "pairs_timed": pairs, "seconds": secs,
             "seconds_per_pair": secs / pairs,
