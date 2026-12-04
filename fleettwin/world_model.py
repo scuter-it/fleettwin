@@ -28,7 +28,7 @@ import torch
 
 from .config import CityConfig, FleetConfig, OpsConfig
 from .npz import read_npz
-from .world import OD_SCALE, World, _poisson_thresholds, fault_thresholds, initial_fleet, shift_tables
+from .world import OD_SCALE, World, _poisson_thresholds, fault_thresholds, initial_fleet, shift_tables, check_walk_rings, neighbour_table
 
 SCHEMA_VERSION = 3
 SLOT_SECONDS = 300
@@ -195,8 +195,10 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
         feature_names=tuple(src["feature_names"]) if "feature_names" in src else (),
         event_cells=event_cells,
         source=json.loads(src["source_json"]) if "source_json" in src else None,
+        neighbours=neighbour_table(cells),
         **tables,
     )
+    check_walk_rings(city)
     start = src.get("initial_vehicles")
     if start is not None:
         if (not isinstance(start, torch.Tensor) or start.shape != (C,) or not torch.isfinite(start).all()

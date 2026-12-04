@@ -38,7 +38,7 @@ Each vehicle gets a class: 0 incident, 1 mandatory swap, 2 on-site repair, 3 rel
 ## Simplifications to review before operational use
 
 - A rental starts and ends within one 15-minute step.
-- Customers do not walk to a neighbouring cell to find a vehicle.
+- Customers do not walk to a neighbouring cell to find a vehicle, unless `walk_rings = 1`: then a request left unserved in its own cell may take a vehicle from one of the six neighbouring cells (~460 m at resolution 8), tried one direction at a time, most-charged first. The trip then starts from the vehicle's cell.
 - One operator and one van that both carries batteries and has two vehicle slots. In reality there may be two vans.
 - The depot and the workshop share one cell.
 - Jobs may run past the end of a shift.

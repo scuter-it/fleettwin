@@ -37,6 +37,8 @@ class CityConfig:
     poisson_kmax: int = 24
     forecast_lookahead_h: float = 3.0
     seed: int = 7
+    walk_rings: int = 0                # a request may be served from this many rings away (0 = same cell only,
+                                       # 1 = the six neighbouring cells too, ~460 m at resolution 8)
 
 
 @dataclass(frozen=True)

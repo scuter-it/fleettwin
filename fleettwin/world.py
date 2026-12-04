@@ -63,6 +63,8 @@ class World:
     feature_names: tuple = ()
     event_cells: torch.Tensor | None = None    # [E] int64 candidate venues; event_cell is the active one
     source: dict | None = None                 # provenance of an externally built World model
+    neighbours: torch.Tensor | None = None     # [6, C] int64: the cell one step away in each of the six H3
+                                               # directions, or C when it is outside the grid (walk_rings)
 
     def od_at_step(self, step: int) -> torch.Tensor:
         if self.od_band_by_step is None:
@@ -228,9 +230,34 @@ def build_world(city: CityConfig = CityConfig(), fleet: FleetConfig = FleetConfi
         poisson_thr=poisson_thr, forecast_milli=forecast_milli,
         fault_thr=fault_thresholds(fleet), shift_on=shift_on, shift_start=shift_start,
         shift_hours=shift_hours, scenario_seed=scenario_seed,
+        neighbours=neighbour_table(cells),
     )
+    check_walk_rings(city)
     world.init = initial_fleet(world, attract)
     return world
+
+
+# The six H3 directions in local (i, j) coordinates. Each direction is a translation of the grid, so a
+# cell has at most one neighbour per direction and is the neighbour of at most one cell: the walk-rings
+# matching can treat every direction as an independent, contention-free pass.
+DIRECTIONS = ((1, 0), (1, 1), (0, 1), (-1, 0), (-1, -1), (0, -1))
+
+
+def neighbour_table(cells: list) -> torch.Tensor:
+    """[6, C] int64: for each direction and cell, the neighbouring cell's index, or C when none."""
+    C = len(cells)
+    origin = cells[0]
+    ij = {h3.cell_to_local_ij(origin, c): i for i, c in enumerate(cells)}
+    table = torch.full((len(DIRECTIONS), C), C, dtype=torch.int64)
+    for k, (di, dj) in enumerate(DIRECTIONS):
+        for (i, j), idx in ij.items():
+            table[k, idx] = ij.get((i + di, j + dj), C)
+    return table
+
+
+def check_walk_rings(city: CityConfig) -> None:
+    if city.walk_rings not in (0, 1):
+        raise ValueError("walk_rings must be 0 (same cell) or 1 (neighbouring cells)")
 
 
 def allocate_vehicles(weights: torch.Tensor, n: int) -> torch.Tensor:

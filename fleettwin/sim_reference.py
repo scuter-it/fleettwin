@@ -27,6 +27,22 @@ def _key_unique(values, V, vidx):
     return values * V + vidx
 
 
+def _match(avail, demand, cell, soc, V, C, vidx):
+    """Which available vehicles are rented: per cell, the most-charged first, up to the cell's demand."""
+    cellkey = torch.where(avail, cell, C)
+    key = cellkey * (1001 * V) + (1000 - soc) * V + vidx
+    order = torch.argsort(key, stable=True)
+    scell = cellkey[order]
+    is_start = torch.ones(V, dtype=torch.bool)
+    is_start[1:] = scell[1:] != scell[:-1]
+    pos = torch.arange(V)
+    seg_start = torch.cummax(torch.where(is_start, pos, 0), dim=0).values
+    rank = torch.empty(V, dtype=torch.int64)
+    rank[order] = pos - seg_start
+    demand_ext = torch.cat([demand, torch.zeros(1, dtype=torch.int64)])
+    return avail & (rank < demand_ext[cellkey])
+
+
 def simulate_reference(world: World, plan: dict, m: int) -> dict:
     """Simulate plan (dict of scalar parameters) under scenario id m."""
     plan = {n: int(v) for n, v in plan.items()}
@@ -189,18 +205,20 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
         u = rng.counter_hash(world.scenario_seed, rng.DEMAND, m, demand_steps, cidx)
         thr = world.poisson_thr[variant, demand_steps[:, 0]]
         demand = (u[..., None] >= thr).sum(dim=(0, 2))
-        cellkey = torch.where(avail, cell, C)
-        key = cellkey * (1001 * V) + (1000 - soc) * V + vidx
-        order = torch.argsort(key, stable=True)
-        scell = cellkey[order]
-        is_start = torch.ones(V, dtype=torch.bool)
-        is_start[1:] = scell[1:] != scell[:-1]
-        pos = torch.arange(V)
-        seg_start = torch.cummax(torch.where(is_start, pos, 0), dim=0).values
-        rank = torch.empty(V, dtype=torch.int64)
-        rank[order] = pos - seg_start
-        demand_ext = torch.cat([demand, torch.zeros(1, dtype=torch.int64)])
-        rented = avail & (rank < demand_ext[cellkey])
+        rented = _match(avail, demand, cell, soc, V, C, vidx)
+        if world.city.walk_rings >= 1:
+            # Requests left unserved in their own cell try the six neighbouring cells, one
+            # direction at a time. Each direction is a translation of the grid, so no two
+            # cells compete for the same neighbour within a pass.
+            rest = demand - torch.bincount(cell[rented], minlength=C)
+            for k_dir in range(world.neighbours.shape[0]):
+                nb = world.neighbours[k_dir]                       # [C], C = no neighbour
+                shifted = torch.zeros(C + 1, dtype=torch.int64)
+                shifted.index_add_(0, nb, rest)                    # demand of c moved onto nb[c]
+                more = _match(avail & ~rented, shifted[:C], cell, soc, V, C, vidx)
+                served_nb = torch.bincount(cell[more], minlength=C + 1)
+                rest = rest - served_nb[nb]
+                rented = rented | more
 
         u_dest = rng.counter_hash(world.scenario_seed, rng.DEST, m, t * draws_per_step, vidx) >> 2
         dest = torch.searchsorted(world.od_at_step(t), cell * OD_SCALE + u_dest, right=True) - cell * C

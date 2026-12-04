@@ -55,6 +55,7 @@ class DeviceTables:
         self.pthr = t(world.poisson_thr)
         self.fc = t(world.forecast_milli)
         self.in_centre = t(world.in_centre, torch.bool)
+        self.nb = None if world.neighbours is None else t(world.neighbours)
         self.init = {k: t(v) for k, v in world.init.items()}
 
 
@@ -306,24 +307,36 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
             u = rng.counter_hash(seed, rng.DEMAND, m_t[:, None], demand_steps[:, None], cidx)
             thr = tb.pthr[variant[:, None], demand_steps]
             demand = rep((u[..., None] >= thr).sum((1, 3)))                 # [B, C]
-            cellkey = torch.where(avail, cell, C)
-            key = cellkey * (1001 * V) + (1000 - soc) * V + vidx
-            skey, order = torch.sort(key, dim=1)
-            scell = skey // (1001 * V)
-            is_start = torch.ones_like(scell, dtype=torch.bool)
-            is_start[:, 1:] = scell[:, 1:] != scell[:, :-1]
-            seg_start = torch.cummax(torch.where(is_start, arange_v, 0), dim=1).values
-            rank = torch.empty_like(order).scatter_(1, order, arange_v - seg_start)
-            demand_ext = torch.cat([demand, torch.zeros(B, 1, **i64)], dim=1)
-            rented = avail & (rank < demand_ext.gather(1, cellkey))
+            def match(avail_now, demand_now):
+                cellkey = torch.where(avail_now, cell, C)
+                key = cellkey * (1001 * V) + (1000 - soc) * V + vidx
+                skey, order = torch.sort(key, dim=1)
+                scell = skey // (1001 * V)
+                is_start = torch.ones_like(scell, dtype=torch.bool)
+                is_start[:, 1:] = scell[:, 1:] != scell[:, :-1]
+                seg_start = torch.cummax(torch.where(is_start, arange_v, 0), dim=1).values
+                rank = torch.empty_like(order).scatter_(1, order, arange_v - seg_start)
+                demand_ext = torch.cat([demand_now, torch.zeros(B, 1, **i64)], dim=1)
+                return avail_now & (rank < demand_ext.gather(1, cellkey))
+
+            rented = match(avail, demand)
+            rest = demand - torch.zeros_like(demand).scatter_add_(1, cell, rented.long())
+            if world.city.walk_rings >= 1:
+                # Unserved requests try the six neighbouring cells, one direction per pass
+                # (a translation of the grid: no two cells compete for the same neighbour).
+                for k_dir in range(tb.nb.shape[0]):
+                    nb = tb.nb[k_dir][None, :].expand(B, C)              # [B, C], C = no neighbour
+                    shifted = torch.zeros(B, C + 1, **i64).scatter_add_(1, nb, rest)
+                    more = match(avail & ~rented, shifted[:, :C])
+                    served_nb = torch.zeros(B, C + 1, **i64).scatter_add_(1, cell, more.long())
+                    rest = rest - served_nb.gather(1, nb)
+                    rented = rented | more
 
             if track_spatial:
-                served_by_cell = torch.zeros_like(demand).scatter_add_(1, cell, rented.long())
                 if isinstance(t, int):
-                    lost_by_hour[:, step_start // 3600] += demand - served_by_cell
+                    lost_by_hour[:, step_start // 3600] += rest
                 else:
-                    lost_by_hour.index_add_(1, (step_start // 3600).reshape(1),
-                                            (demand - served_by_cell)[:, None, :])
+                    lost_by_hour.index_add_(1, (step_start // 3600).reshape(1), rest[:, None, :])
 
             u_dest = rep(rng.counter_hash(seed, rng.DEST, m_t, t * draws_per_step, vidx) >> 2)
             od = tb.od if kind.band < 0 else tb.od[kind.band]
