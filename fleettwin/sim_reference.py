@@ -16,7 +16,7 @@ Each step: (1) arrivals, (2) field operations if a shift is on, (3) rentals.
 import torch
 
 from . import rng
-from .world import OD_SCALE, World
+from .world import OD_SCALE, WALK_DRAWS, World, walk_threshold
 
 INF = 1 << 62
 KPI_NAMES = ("requests", "served", "lost", "swaps", "repairs", "relocated", "recovered",
@@ -66,6 +66,8 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
     substeps = torch.arange(draws_per_step)[:, None]
     vidx = torch.arange(V)
     cidx = torch.arange(C)
+    walk_thr = walk_threshold(world.city)
+    walk_draws = torch.arange(WALK_DRAWS)[:, None]
 
     op_cell, op_free, batteries = world.depot, 0, ops.battery_capacity
     k = dict.fromkeys(KPI_NAMES, 0)
@@ -211,13 +213,19 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
             # direction at a time. Each direction is a translation of the grid, so no two
             # cells compete for the same neighbour within a pass.
             rest = demand - torch.bincount(cell[rented], minlength=C)
+            walk = rest
+            if walk_thr is not None:
+                # Each unserved request (at most WALK_DRAWS per cell and step) draws whether its
+                # customer walks; the same draw serves every plan (common random numbers).
+                uw = rng.counter_hash(world.scenario_seed, rng.WALK, m, t * WALK_DRAWS + walk_draws, cidx)
+                walk = ((uw < walk_thr) & (walk_draws < rest)).sum(dim=0)
             for k_dir in range(world.neighbours.shape[0]):
                 nb = world.neighbours[k_dir]                       # [C], C = no neighbour
                 shifted = torch.zeros(C + 1, dtype=torch.int64)
-                shifted.index_add_(0, nb, rest)                    # demand of c moved onto nb[c]
+                shifted.index_add_(0, nb, walk)                    # walkers of c moved onto nb[c]
                 more = _match(avail & ~rented, shifted[:C], cell, soc, V, C, vidx)
                 served_nb = torch.bincount(cell[more], minlength=C + 1)
-                rest = rest - served_nb[nb]
+                walk = walk - served_nb[nb]
                 rented = rented | more
 
         u_dest = rng.counter_hash(world.scenario_seed, rng.DEST, m, t * draws_per_step, vidx) >> 2

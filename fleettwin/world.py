@@ -255,9 +255,22 @@ def neighbour_table(cells: list) -> torch.Tensor:
     return table
 
 
+WALK_DRAWS = 8   # per cell and step, at most this many unserved requests draw whether to walk
+
+
 def check_walk_rings(city: CityConfig) -> None:
     if city.walk_rings not in (0, 1):
         raise ValueError("walk_rings must be 0 (same cell) or 1 (neighbouring cells)")
+    if not 0.0 <= city.walk_probability <= 1.0:
+        raise ValueError("walk_probability must be between 0 and 1")
+
+
+def walk_threshold(city: CityConfig):
+    """Uniform-draw threshold for walking, or None when everyone walks (no draw needed)."""
+    from . import rng
+    if city.walk_probability >= 1.0:
+        return None
+    return int(round(city.walk_probability * rng.U32))
 
 
 def allocate_vehicles(weights: torch.Tensor, n: int) -> torch.Tensor:

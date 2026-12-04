@@ -21,6 +21,7 @@ FAULT = 3
 LEVEL = 4
 EVENT = 5
 DURATION = 6
+WALK = 7
 
 
 def _mul32(x, c):

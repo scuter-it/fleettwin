@@ -18,8 +18,9 @@ MODES_AND_DEVICES = [("early", "cpu"), ("masked", "cpu"),
                      pytest.param("masked", "cuda", marks=CUDA), pytest.param("graph", "cuda", marks=CUDA)]
 
 
-def _world(walk_rings):
-    return build_world(CityConfig(radius_rings=4, daily_requests=400.0, walk_rings=walk_rings), FLEET, OPS)
+def _world(walk_rings, walk_probability=1.0):
+    return build_world(CityConfig(radius_rings=4, daily_requests=400.0, walk_rings=walk_rings,
+                                  walk_probability=walk_probability), FLEET, OPS)
 
 
 def _reference(world):
@@ -68,3 +69,27 @@ def test_walking_serves_more_and_never_more_than_requested():
 def test_walk_rings_is_validated():
     with pytest.raises(ValueError, match="walk_rings"):
         _world(2)
+    with pytest.raises(ValueError, match="walk_probability"):
+        _world(1, 1.5)
+
+
+def test_walk_probability_zero_and_one_match_the_two_extremes():
+    assert _reference(_world(1, 0.0)) == _reference(_world(0))
+    assert _reference(_world(1, 1.0)) == _reference(_world(1))
+
+
+def test_walk_probability_serves_between_the_extremes():
+    served = {p: sum(k["served"] for k in _reference(_world(1, p))) for p in (0.0, 0.3, 1.0)}
+    assert served[0.0] < served[0.3] < served[1.0]
+
+
+@pytest.mark.parametrize("mode,device", MODES_AND_DEVICES)
+def test_batched_matches_reference_with_walk_probability(mode, device):
+    world = _world(1, 0.3)
+    ref = _reference(world)
+    out = simulate_batched(world, plan_arrays([BASELINE]), SCENARIOS, device=device, mode=mode,
+                           track_spatial=True)
+    for j, r in enumerate(ref):
+        for n in KPI_NAMES:
+            assert int(out["kpi"][n][0, j]) == r[n], (n, j)
+    assert torch.equal(out["lost_by_hour_cell"].sum(dim=(2, 3))[0], out["kpi"]["lost"][0])

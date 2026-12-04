@@ -67,6 +67,8 @@ def main(argv=None):
     ap.add_argument("--min-rentable-permille", type=int, help="below this a vehicle cannot be rented")
     ap.add_argument("--walk-rings", type=int, default=0, choices=[0, 1],
                     help="1 = a request may be served from a neighbouring cell (default 0: same cell only)")
+    ap.add_argument("--walk-probability", type=float, default=1.0, metavar="P",
+                    help="with --walk-rings 1: share of unserved requests that try a neighbouring cell (default 1)")
     args = ap.parse_args(argv)
     if args.objective == "margin" and args.revenue_per_ride is None:
         ap.error("--objective margin needs --revenue-per-ride (and the logistics costs)")
@@ -87,10 +89,11 @@ def main(argv=None):
 
     if args.world_model:
         from .world_model import load_world_model
-        world = load_world_model(args.world_model, fleet, ops, CityConfig(walk_rings=args.walk_rings),
+        world = load_world_model(args.world_model, fleet, ops, CityConfig(walk_rings=args.walk_rings, walk_probability=args.walk_probability),
                                  days=args.days, start_weekday=args.start_weekday, step_seconds=args.step_seconds)
     else:
-        world = build_world(CityConfig(radius_rings=args.rings, walk_rings=args.walk_rings), fleet, ops)
+        world = build_world(CityConfig(radius_rings=args.rings, walk_rings=args.walk_rings,
+                                       walk_probability=args.walk_probability), fleet, ops)
     plans_list = plan_grid() if args.plans == "grid" else [BASELINE]
     scen = torch.arange(args.scenarios)
 

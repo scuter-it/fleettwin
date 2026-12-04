@@ -25,7 +25,7 @@ import torch
 
 from . import rng
 from .sim_reference import KPI_NAMES
-from .world import OD_SCALE, World
+from .world import OD_SCALE, WALK_DRAWS, World, walk_threshold
 
 INF = 1 << 62
 MODES = ("early", "masked", "graph")
@@ -144,6 +144,8 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
     draws_per_step = world.demand_steps_per_step
     substeps = torch.arange(draws_per_step, **i64)
     arange_v = torch.arange(V, **i64).repeat(B, 1)
+    walk_thr = walk_threshold(world.city)
+    walk_draws = torch.arange(WALK_DRAWS, **i64)
 
     # State carried from step to step. step() rebinds the entries of this dict.
     s = {
@@ -324,12 +326,19 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
             if world.city.walk_rings >= 1:
                 # Unserved requests try the six neighbouring cells, one direction per pass
                 # (a translation of the grid: no two cells compete for the same neighbour).
+                walk = rest
+                if walk_thr is not None:
+                    walk_steps = t * WALK_DRAWS + walk_draws
+                    uw = rep(rng.counter_hash(seed, rng.WALK, m_t[:, None], walk_steps[:, None], cidx))  # [B, K, C]
+                    walk = ((uw < walk_thr) & (walk_draws[None, :, None] < rest[:, None, :])).sum(1)
                 for k_dir in range(tb.nb.shape[0]):
                     nb = tb.nb[k_dir][None, :].expand(B, C)              # [B, C], C = no neighbour
-                    shifted = torch.zeros(B, C + 1, **i64).scatter_add_(1, nb, rest)
+                    shifted = torch.zeros(B, C + 1, **i64).scatter_add_(1, nb, walk)
                     more = match(avail & ~rented, shifted[:, :C])
                     served_nb = torch.zeros(B, C + 1, **i64).scatter_add_(1, cell, more.long())
-                    rest = rest - served_nb.gather(1, nb)
+                    served_here = served_nb.gather(1, nb)
+                    walk = walk - served_here
+                    rest = rest - served_here
                     rented = rented | more
 
             if track_spatial:

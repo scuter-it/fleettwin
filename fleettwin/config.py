@@ -39,6 +39,8 @@ class CityConfig:
     seed: int = 7
     walk_rings: int = 0                # a request may be served from this many rings away (0 = same cell only,
                                        # 1 = the six neighbouring cells too, ~460 m at resolution 8)
+    walk_probability: float = 1.0      # with walk_rings = 1: share of unserved requests whose customer walks to a
+                                       # neighbouring cell (1 = everyone; a 500 m walk at resolution 8 is ~0.08)
 
 
 @dataclass(frozen=True)

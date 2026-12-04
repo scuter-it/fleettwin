@@ -26,7 +26,7 @@ Each (plan, scenario) run reports operational metrics (vehicles moved and interv
 
 `--objective moved|service|turnover|margin` chooses which one ranks the plans.
 
-Demand is Poisson per H3 cell and 15-minute step, with scenario-level demand levels and an optional event spike at a venue. Trip destinations follow a gravity-style origin-destination model. Rentals match requests to available vehicles in the same cell, most-charged first (with `--walk-rings 1`, also in the six neighbouring cells). See [docs/model.md](docs/model.md) for the full model and its simplifications.
+Demand is Poisson per H3 cell and 15-minute step, with scenario-level demand levels and an optional event spike at a venue. Trip destinations follow a gravity-style origin-destination model. Rentals match requests to available vehicles in the same cell, most-charged first (with `--walk-rings 1`, also in the six neighbouring cells, for the share `--walk-probability` of unserved requests). See [docs/model.md](docs/model.md) for the full model and its simplifications.
 
 ## City world model input
 
