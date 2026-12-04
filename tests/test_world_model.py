@@ -221,3 +221,29 @@ def test_batched_matches_reference_with_a_day_axis(tmp_path, device):
             for name, value in ref["kpi"].items():
                 assert out["kpi"][name][k, j] == value, (name, k, m)
     assert out["kpi"]["served"].sum() > 0
+
+
+def test_bonus_zones_are_read_when_present_and_optional_otherwise(tmp_path):
+    """`bonus_pct` is city-mapper's bonus map; the loader turns it into a mask, and files without it still load."""
+    from fleettwin.world_model import load_world_model
+    cells = irregular_cells()
+    senza = tmp_path / "senza.npz"
+    write_model(senza, cells)
+    assert load_world_model(senza).is_bonus is None
+
+    pct = torch.zeros(len(cells))
+    pct[1] = 10.0
+    con = tmp_path / "con.npz"
+    write_model(con, cells, bonus_pct=pct)
+    mask = load_world_model(con).is_bonus
+    assert mask is not None and mask.tolist() == [i == 1 for i in range(len(cells))]
+
+    # tutte a zero: niente zone bonus, come un file che non ne ha
+    vuote = tmp_path / "vuote.npz"
+    write_model(vuote, cells, bonus_pct=torch.zeros(len(cells)))
+    assert load_world_model(vuote).is_bonus is None
+
+    cattive = tmp_path / "cattive.npz"
+    write_model(cattive, cells, bonus_pct=torch.full((len(cells),), -1.0))
+    with pytest.raises(ValueError, match="bonus_pct"):
+        load_world_model(cattive)

@@ -46,6 +46,7 @@ def _match(avail, demand, cell, soc, V, C, vidx):
 def simulate_reference(world: World, plan: dict, m: int) -> dict:
     """Simulate plan (dict of scalar parameters) under scenario id m."""
     plan = {n: int(v) for n, v in plan.items()}
+    world.check_relocation_targets(torch.tensor([plan["target"]]))
     C, V, T, S = world.n_cells, world.n_vehicles, world.n_steps, world.step_seconds
     ops, fl = world.ops, world.fleet
     dist, trav = world.dist_m, world.travel_s
@@ -128,6 +129,8 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
                         counts = torch.bincount(cell[avail], minlength=C)
                         if plan["target"] == 0:
                             key_t = torch.where(in_centre, counts * C + cidx, INF)
+                        elif plan["target"] == 2:
+                            key_t = torch.where(world.is_bonus, counts * C + cidx, INF)
                         else:
                             deficit = world.forecast_milli[t] - 1000 * counts
                             key_t = (10**9 - deficit) * C + cidx

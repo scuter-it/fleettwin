@@ -65,6 +65,17 @@ class World:
     source: dict | None = None                 # provenance of an externally built World model
     neighbours: torch.Tensor | None = None     # [6, C] int64: the cell one step away in each of the six H3
                                                # directions, or C when it is outside the grid (walk_rings)
+    is_bonus: torch.Tensor | None = None       # [C] bool, cells inside a bonus zone (city-mapper `bonus_pct` > 0);
+                                               # None when the world model carries no bonus zones
+
+    def check_relocation_targets(self, targets) -> None:
+        """A plan may only ask for bonus-zone relocation when the world model carries bonus zones."""
+        import torch as _t
+        wants = (int(_t.as_tensor(targets).max()) == 2 if _t.as_tensor(targets).numel()
+                 else False)
+        if wants and self.is_bonus is None:
+            raise ValueError("relocation_target 2 (bonus zone) needs a world model with bonus_pct > 0 "
+                             "in at least one cell; this one has none")
 
     def od_at_step(self, step: int) -> torch.Tensor:
         if self.od_band_by_step is None:

@@ -204,6 +204,15 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
             van_m.shape != (C, C) or van_s.shape != (C, C) or (van_m < 0).any() or (van_s < 0).any()):
         raise ValueError("Invalid van distance or travel-time matrix")
     in_centre = src["in_centre"].bool()
+    bonus_pct = src.get("bonus_pct")
+    if bonus_pct is None:
+        is_bonus = None
+    else:
+        if not isinstance(bonus_pct, torch.Tensor) or bonus_pct.shape != (C,) or (bonus_pct < 0).any():
+            raise ValueError("Invalid bonus_pct: expected [cells] non-negative percentages")
+        is_bonus = bonus_pct > 0
+        if not is_bonus.any():
+            is_bonus = None
     centre, depot, workshop = int(src["centre_cell"]), int(src["depot"]), int(src["workshop"])
     event_cells = src["event_cells"].long()
     if (in_centre.shape != (C,) or event_cells.ndim != 1 or not len(event_cells)
@@ -226,7 +235,7 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
     ring = torch.tensor([h3.grid_distance(cells[centre], c) for c in cells], dtype=torch.int64)
     world = World(
         city=city, fleet=fleet, ops=ops, n_steps=n_steps, step_seconds=step_seconds,
-        cells=cells, n_cells=C, ring=ring, in_centre=in_centre,
+        cells=cells, n_cells=C, ring=ring, in_centre=in_centre, is_bonus=is_bonus,
         depot=depot, workshop=workshop, event_cell=event_cell,
         dist_m=van_m.long().reshape(-1), travel_s=van_s.long().reshape(-1),
         fault_thr=fault_thresholds(fleet), shift_on=shift_on, shift_start=shift_start,

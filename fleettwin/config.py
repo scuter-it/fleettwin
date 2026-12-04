@@ -87,12 +87,13 @@ class Policy:
     swap_opportunistic_permille: int = 400  # may swap below this if close to a stop
     opportunistic_radius_m: int = 600
     relocate_idle_hours: float = 48.0
-    relocation_target: int = 0             # 0 = centre, 1 = forecast demand deficit
+    relocation_target: int = 0             # 0 = centre, 1 = forecast demand deficit,
+                                           # 2 = emptiest bonus zone (the rule the Milan operators follow)
     pair_radius_m: int = 1500              # second vehicle on the two-slot van
     class_penalty_m: int = 10_000_000      # large = strict priority between task classes
 
     def __post_init__(self):
         if self.swap_opportunistic_permille < self.swap_mandatory_permille:
             raise ValueError("swap_opportunistic_permille must be >= swap_mandatory_permille")
-        if self.relocation_target not in (0, 1):
-            raise ValueError("relocation_target must be 0 (centre) or 1 (demand)")
+        if self.relocation_target not in (0, 1, 2):
+            raise ValueError("relocation_target must be 0 (centre), 1 (demand) or 2 (bonus zone)")
