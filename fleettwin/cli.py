@@ -58,6 +58,9 @@ def main(argv=None):
     ap.add_argument("--world-model", help="schema-3 world model file (e.g. Milan from SCM)")
     ap.add_argument("--days", type=int, default=1, help="horizon in days (world model only)")
     ap.add_argument("--start-weekday", type=int, default=0, help="0 = Monday (world model only)")
+    ap.add_argument("--use-days", action="store_true",
+                    help="use the file's day axis (lam_days, from city-mapper `days`); no demand variants")
+    ap.add_argument("--first-day", type=int, default=0, help="with --use-days: index of the first day")
     ap.add_argument("--step-seconds", type=int, default=300, choices=[300, 900],
                     help="simulation step (world model only)")
     ap.add_argument("--shift", action="append", metavar="START:HOURS",
@@ -86,7 +89,8 @@ def main(argv=None):
     if args.world_model:
         from .world_model import load_world_model
         world = load_world_model(args.world_model, fleet, ops, days=args.days,
-                                 start_weekday=args.start_weekday, step_seconds=args.step_seconds)
+                                 start_weekday=args.start_weekday, step_seconds=args.step_seconds,
+                                 use_days=args.use_days, first_day=args.first_day)
     else:
         world = build_world(CityConfig(radius_rings=args.rings), fleet, ops)
     plans_list = plan_grid() if args.plans == "grid" else [BASELINE]

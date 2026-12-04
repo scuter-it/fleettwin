@@ -159,3 +159,65 @@ def test_cli_sets_shift_batteries_and_battery_use(model_path, capsys):
     assert "baseline" in capsys.readouterr().out
     world = load_world_model(model_path, ops=OpsConfig(shifts=((17.0, 6.0),)))
     assert int(world.shift_start.nonzero()[0]) == 17 * 12 and int(world.shift_on.sum()) == 6 * 12
+
+
+def days_like_weekdays(tables, start_weekday, n):
+    """A day axis that repeats the file's weekday/weekend tables, as the loader does without it."""
+    weekend = torch.tensor([(start_weekday + d) % 7 >= 5 for d in range(n)]).long()
+    return tables["lam_base"][weekend].clone(), weekend
+
+
+def test_day_axis_equal_to_typical_days_gives_identical_tables(tmp_path):
+    cells = irregular_cells()
+    plain = write_model(tmp_path / "plain.npz", cells)
+    lam_days, day_type = days_like_weekdays(plain, start_weekday=4, n=4)
+    write_model(tmp_path / "days.npz", cells, lam_days=lam_days, day_type=day_type)
+    no_variants = CityConfig(demand_levels=(1.0,), event_probability=0.0)
+    for step in (300, 900):
+        ref = load_world_model(tmp_path / "plain.npz", city=no_variants, days=3, start_weekday=4, step_seconds=step)
+        new = load_world_model(tmp_path / "days.npz", days=3, start_weekday=4, step_seconds=step, use_days=True)
+        for name in ("poisson_thr", "forecast_milli", "od_band_by_step", "od_flat"):
+            assert torch.equal(getattr(ref, name), getattr(new, name)), (name, step)
+        assert new.n_variants == ref.n_variants and new.city.event_probability == 0.0
+
+
+def test_each_day_uses_its_own_demand_and_the_first_day_can_move(tmp_path):
+    cells = irregular_cells()
+    base = write_model(tmp_path / "plain.npz", cells)
+    lam_days, day_type = days_like_weekdays(base, start_weekday=0, n=3)
+    lam_days[1] *= 3                                   # Tuesday is a busy day
+    write_model(tmp_path / "days.npz", cells, lam_days=lam_days, day_type=day_type)
+    w = load_world_model(tmp_path / "days.npz", days=3, use_days=True)
+    thr = w.poisson_thr[0]                             # [T, C, K]: lower first threshold = more demand
+    day0, day1 = thr[:288, :, 0].double().mean(), thr[288:576, :, 0].double().mean()
+    assert day1 < day0
+    shifted = load_world_model(tmp_path / "days.npz", days=1, use_days=True, first_day=1)
+    assert torch.equal(shifted.poisson_thr[0][:288], w.poisson_thr[0][288:576])
+    with pytest.raises(ValueError, match="outside"):
+        load_world_model(tmp_path / "days.npz", days=2, use_days=True, first_day=2)
+    with pytest.raises(ValueError, match="lam_days"):
+        load_world_model(tmp_path / "plain.npz", use_days=True)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=CUDA)])
+def test_batched_matches_reference_with_a_day_axis(tmp_path, device):
+    from fleettwin.sim_batched import simulate_batched
+
+    cells = irregular_cells()
+    base = write_model(tmp_path / "plain.npz", cells)
+    lam_days, day_type = days_like_weekdays(base, start_weekday=5, n=2)
+    lam_days[0] *= 2.5
+    write_model(tmp_path / "days.npz", cells, lam_days=lam_days, day_type=day_type)
+    world = load_world_model(tmp_path / "days.npz", FleetConfig(n_vehicles=30, p_fault_incident=0.02),
+                             OpsConfig(shifts=((6.0, 14.0),)), days=2, use_days=True)
+    plans_list = [BASELINE] + plan_grid()[1:3]
+    arrays = plan_arrays(plans_list, step_seconds=world.step_seconds)
+    scenarios = torch.tensor([0, 5])
+    out = simulate_batched(world, arrays, scenarios, device=device)
+    for k in range(len(plans_list)):
+        plan = {n: a[k] for n, a in arrays.items()}
+        for j, m in enumerate(scenarios):
+            ref = simulate_reference(world, plan, int(m))
+            for name, value in ref["kpi"].items():
+                assert out["kpi"][name][k, j] == value, (name, k, m)
+    assert out["kpi"]["served"].sum() > 0
