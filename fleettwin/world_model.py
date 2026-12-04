@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import operator
+from dataclasses import replace
 
 import h3
 import torch
@@ -64,12 +65,18 @@ def _is_int(t: torch.Tensor) -> bool:
 
 
 def timed_tables(lam, bands, od, distance, duration, *, city: CityConfig, fleet: FleetConfig,
-                 n_steps: int, step_seconds: int, start_weekday: int, event_cell: int) -> dict:
+                 n_steps: int, step_seconds: int, start_weekday: int, event_cell: int,
+                 lam_days=None, day_types=None) -> dict:
     """Integer World tables from 5-minute weekday/weekend demand tables.
 
     lam [2, 288, C] expected requests per slot; bands [2, 288] indices into od
     [B, C, C]; distance [C, C] metres; duration [Q, C, C] seconds. Returns the
     World fields plus `attract`, the daily origin weights for the initial fleet.
+
+    With lam_days [D, 288, C] and day_types [D] (0 weekday, 1 weekend/holiday),
+    day d of the horizon uses lam_days[d] and the bands of day_types[d] instead
+    of the weekday or weekend table chosen by start_weekday. The forecast
+    lookahead past the last day uses the last day.
     """
     lam, od, distance, duration = _float(lam), _float(od), _float(distance), _float(duration)
     bands = bands.long()
@@ -86,9 +93,14 @@ def timed_tables(lam, bands, od, distance, duration, *, city: CityConfig, fleet:
     fine_count = n_steps * draws_per_step
     lookahead = int(city.forecast_lookahead_h * 12)
     elapsed = torch.arange(fine_count + lookahead + 1)
-    days = ((start_weekday + elapsed // SLOTS_PER_DAY) % 7 >= 5).long()
     slots = elapsed % SLOTS_PER_DAY
-    fine_rate = lam[days, slots]
+    if lam_days is None:
+        days = ((start_weekday + elapsed // SLOTS_PER_DAY) % 7 >= 5).long()
+        fine_rate = lam[days, slots]
+    else:
+        day = torch.clamp(elapsed // SLOTS_PER_DAY, max=len(lam_days) - 1)
+        days = day_types.long()[day]
+        fine_rate = _float(lam_days)[day, slots]
     band_rows = bands[days[:fine_count], slots[:fine_count]].reshape(n_steps, draws_per_step)
     if (band_rows != band_rows[:, :1]).any():
         raise ValueError("A simulation step crosses an origin-destination band boundary")
@@ -111,7 +123,7 @@ def timed_tables(lam, bands, od, distance, duration, *, city: CityConfig, fleet:
     od_flat = (torch.arange(count)[None, :, None] * OD_SCALE + cumulative).reshape(len(od), -1)
     trip_permille = torch.ceil(distance * fleet.consumption_permille_per_km / 1000).long()
     trip_steps = torch.ceil(duration / step_seconds).long()
-    attract = lam[int(start_weekday >= 5)].sum(dim=0)
+    attract = lam[int(start_weekday >= 5)].sum(dim=0) if lam_days is None else _float(lam_days)[0].sum(dim=0)
     return {
         "poisson_thr": poisson_thr, "forecast_milli": forecast, "od_flat": od_flat,
         "od_band_by_step": band_rows[:, 0].contiguous(), "demand_steps_per_step": draws_per_step,
@@ -136,15 +148,38 @@ def validate_timed(lam, bands, od, distance, duration, count):
         raise ValueError("Invalid origin-destination bands or probability mass")
 
 
+def day_tables(src: dict, count: int, days: int, first_day: int):
+    """The days first_day .. first_day + days of the file's day axis (plus the next day, if any, for the
+    forecast lookahead), checked."""
+    if "lam_days" not in src or "day_type" not in src:
+        raise ValueError("use_days needs lam_days and day_type in the world model")
+    lam_days, day_type = src["lam_days"], src["day_type"]
+    if (not isinstance(lam_days, torch.Tensor) or lam_days.ndim != 3
+            or lam_days.shape[1:] != (SLOTS_PER_DAY, count) or not isinstance(day_type, torch.Tensor)
+            or day_type.shape != (len(lam_days),) or not _is_int(day_type)):
+        raise ValueError("Invalid lam_days or day_type dimensions")
+    if not torch.isfinite(lam_days).all() or (lam_days < 0).any() or ((day_type != 0) & (day_type != 1)).any():
+        raise ValueError("Invalid lam_days or day_type values")
+    if not 0 <= first_day or first_day + days > len(lam_days):
+        raise ValueError(f"Days {first_day}..{first_day + days - 1} are outside the file's {len(lam_days)} days")
+    stop = min(first_day + days + 1, len(lam_days))
+    return lam_days[first_day:stop], day_type[first_day:stop]
+
+
 def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = OpsConfig(),
                      city: CityConfig = CityConfig(), *, days: int = 1, step_seconds: int = 300,
                      scenario_seed: int = 1, start_weekday: int = 0, event_index: int = 0,
-                     repeat_shifts: bool = True) -> World:
+                     repeat_shifts: bool = True, use_days: bool = False, first_day: int = 0) -> World:
     """Build a World from a schema-3 world model file.
 
     `city` only supplies scenario-generation settings (demand levels, event
     probability, size and timing, forecast lookahead, Poisson truncation);
     its geography fields are ignored.
+
+    use_days reads the optional day axis written by city-mapper (`lam_days`
+    [D, 288, C], `day_type` [D]): the horizon starts at day `first_day` of the
+    file and each day has its own demand. The demand-level and evening-event
+    variants are switched off, since the variety comes from the days.
     """
     src = read_npz(path)
     if int(src.get("schema_version", -1)) != SCHEMA_VERSION:
@@ -178,9 +213,14 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
     event_cell = int(event_cells[event_index])
 
     n_steps = days * 86400 // step_seconds
+    lam_days = day_types = None
+    if use_days:
+        lam_days, day_types = day_tables(src, C, days, first_day)
+        city = replace(city, demand_levels=(1.0,), event_probability=0.0)
     tables = timed_tables(src["lam_base"], src["od_band_by_slot"], src["od"], src["trip_distance_m"],
                           src["trip_duration_s"], city=city, fleet=fleet, n_steps=n_steps,
-                          step_seconds=step_seconds, start_weekday=start_weekday, event_cell=event_cell)
+                          step_seconds=step_seconds, start_weekday=start_weekday, event_cell=event_cell,
+                          lam_days=lam_days, day_types=day_types)
     attract = tables.pop("attract")
     shift_on, shift_start, shift_hours = shift_tables(ops, n_steps, step_seconds, repeat_shifts)
     ring = torch.tensor([h3.grid_distance(cells[centre], c) for c in cells], dtype=torch.int64)
