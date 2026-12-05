@@ -16,7 +16,7 @@ Each step: (1) arrivals, (2) field operations if a shift is on, (3) rentals.
 import torch
 
 from . import rng
-from .world import OD_SCALE, WALK_DRAWS, World, walk_threshold
+from .world import KEEP_DRAWS, OD_SCALE, WALK_DRAWS, World, walk_threshold
 
 INF = 1 << 62
 KPI_NAMES = ("requests", "served", "lost", "swaps", "repairs", "relocated", "recovered",
@@ -41,6 +41,27 @@ def _match(avail, demand, cell, soc, V, C, vidx):
     rank[order] = pos - seg_start
     demand_ext = torch.cat([demand, torch.zeros(1, dtype=torch.int64)])
     return avail & (rank < demand_ext[cellkey])
+
+
+def vehicle_demand(world: World, m: int, t: int, variant: int, avail, cell):
+    """Requests per cell [C] when the world model gives demand per vehicle (`vehicle_exponent` theta).
+
+    Each available vehicle draws Poisson(lam[its cell]) requests with the cell's thresholds; each request is
+    kept with probability n**(theta-1), n = available vehicles in the cell. The kept requests of a cell are
+    Poisson(lam * n**theta): rides grow with the vehicles present, less than in proportion when theta < 1.
+    At most KEEP_DRAWS requests per vehicle and step draw (more than that has probability ~0).
+    """
+    C, V = world.n_cells, len(cell)
+    vidx = torch.arange(V)
+    steps = t * world.demand_steps_per_step + torch.arange(world.demand_steps_per_step)    # [D]
+    u = rng.counter_hash(world.scenario_seed, rng.DEMAND_VEHICLE, m, steps[:, None], vidx)  # [D, V]
+    thr = world.poisson_thr[variant, steps][:, cell]                                       # [D, V, K]
+    draws = torch.where(avail, (u[..., None] >= thr).sum(dim=(0, 2)), 0)                   # [V]
+    j = torch.arange(KEEP_DRAWS)[:, None]
+    uk = rng.counter_hash(world.scenario_seed, rng.KEEP, m, t * KEEP_DRAWS + j, vidx)      # [J, V]
+    n = torch.bincount(cell[avail], minlength=C)
+    kept = ((uk < world.keep_thr[n[cell]]) & (j < draws)).sum(dim=0)                       # [V]
+    return torch.zeros(C, dtype=torch.int64).index_add_(0, cell, kept)
 
 
 def simulate_reference(world: World, plan: dict, m: int) -> dict:
@@ -206,10 +227,13 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
         avail = ((fault == 0) | (fault == 2)) & (soc >= min_rent) & (busy <= t)
         # In service = rentable now or on a ride (the turnover denominator).
         in_service = (avail | (trip_destination >= 0)) if timed else avail
-        demand_steps = t * draws_per_step + substeps
-        u = rng.counter_hash(world.scenario_seed, rng.DEMAND, m, demand_steps, cidx)
-        thr = world.poisson_thr[variant, demand_steps[:, 0]]
-        demand = (u[..., None] >= thr).sum(dim=(0, 2))
+        if world.keep_thr is None:
+            demand_steps = t * draws_per_step + substeps
+            u = rng.counter_hash(world.scenario_seed, rng.DEMAND, m, demand_steps, cidx)
+            thr = world.poisson_thr[variant, demand_steps[:, 0]]
+            demand = (u[..., None] >= thr).sum(dim=(0, 2))
+        else:
+            demand = vehicle_demand(world, m, t, variant, avail, cell)
         rented = _match(avail, demand, cell, soc, V, C, vidx)
         if world.city.walk_rings >= 1:
             # Requests left unserved in their own cell try the six neighbouring cells, one

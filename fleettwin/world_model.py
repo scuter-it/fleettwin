@@ -8,6 +8,13 @@ generating the scenarios on top of it: demand level and event variants,
 Poisson requests, destinations, durations and faults, all with the same
 counter-based random numbers, so plans stay comparable.
 
+Optional `vehicle_exponent` (a scalar theta in (0, 1]) switches demand from per cell to per vehicle:
+`lam_base` (and `lam_days`) is then the request rate of one available vehicle in the cell, and a cell with
+n available vehicles gets Poisson(lam * n**theta) requests (see sim_reference.vehicle_demand). It is how
+rides were seen to grow with the vehicles present. Customers who walked to a vehicle are already in these
+rates, so walk_rings must be 0. The planner forecast (relocation target 1) is then the expected requests of
+one vehicle in the cell. Without the key nothing changes.
+
 Fleet size, battery consumption, fault rates and the operator's shifts still
 come from FleetConfig and OpsConfig. OpsConfig.van_speed_kmh is not used: van
 travel times come from the road network in the file.
@@ -29,7 +36,8 @@ import torch
 
 from .config import CityConfig, FleetConfig, OpsConfig
 from .npz import read_npz
-from .world import OD_SCALE, World, _poisson_thresholds, fault_thresholds, initial_fleet, shift_tables, check_walk_rings, neighbour_table
+from .world import (OD_SCALE, World, _poisson_thresholds, fault_thresholds, initial_fleet, shift_tables, check_walk_rings,
+                    neighbour_table, keep_thresholds)
 
 SCHEMA_VERSION = 3
 SLOT_SECONDS = 300
@@ -248,6 +256,15 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
         **tables,
     )
     check_walk_rings(city)
+    if "vehicle_exponent" in src:
+        theta = src["vehicle_exponent"]
+        if not isinstance(theta, torch.Tensor) or theta.numel() != 1 or not torch.isfinite(theta).all():
+            raise ValueError("Invalid vehicle_exponent: expected one number in (0, 1]")
+        if city.walk_rings:
+            raise ValueError("walk_rings must be 0 with per-vehicle demand (vehicle_exponent): "
+                             "the per-vehicle rates already include customers who walked")
+        world.vehicle_exponent = float(theta)
+        world.keep_thr = keep_thresholds(world.vehicle_exponent, fleet.n_vehicles)
     start = src.get("initial_vehicles")
     if start is not None:
         if (not isinstance(start, torch.Tensor) or start.shape != (C,) or not torch.isfinite(start).all()

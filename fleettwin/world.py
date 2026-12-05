@@ -67,6 +67,10 @@ class World:
                                                # directions, or C when it is outside the grid (walk_rings)
     is_bonus: torch.Tensor | None = None       # [C] bool, cells inside a bonus zone (city-mapper `bonus_pct` > 0);
                                                # None when the world model carries no bonus zones
+    vehicle_exponent: float | None = None      # per-vehicle demand (world model key `vehicle_exponent`): None = demand
+                                               # per cell, the default; theta = a cell with n available vehicles gets
+                                               # Poisson(lam * n**theta) requests, lam being the rate for one vehicle
+    keep_thr: torch.Tensor | None = None       # [V+1] int64, keep_thr[n] = n**(theta-1) on 32-bit uniforms
 
     def check_relocation_targets(self, targets) -> None:
         """A plan may only ask for bonus-zone relocation when the world model carries bonus zones."""
@@ -267,6 +271,19 @@ def neighbour_table(cells: list) -> torch.Tensor:
 
 
 WALK_DRAWS = 8   # per cell and step, at most this many unserved requests draw whether to walk
+
+KEEP_DRAWS = 4   # per vehicle and step, at most this many per-vehicle requests draw whether they are kept
+
+
+def keep_thresholds(theta: float, n_vehicles: int) -> torch.Tensor:
+    """[V+1] int64 thresholds on 32-bit uniforms: a per-vehicle request is kept with probability n**(theta-1),
+    n = available vehicles in its cell (n >= 1; index 0 is never used). Each of the n vehicles draws
+    Poisson(lam) requests, and thinning them by n**(theta-1) leaves Poisson(lam * n**theta) for the cell.
+    Computed once on the CPU in float64, so both simulators compare against the same integers."""
+    if not 0.0 < theta <= 1.0:
+        raise ValueError("vehicle_exponent must be in (0, 1]")
+    n = torch.arange(n_vehicles + 1, dtype=F64).clamp(min=1)
+    return torch.floor(n ** (theta - 1.0) * rng.U32).long()
 
 
 def check_walk_rings(city: CityConfig) -> None:

@@ -22,6 +22,8 @@ LEVEL = 4
 EVENT = 5
 DURATION = 6
 WALK = 7
+DEMAND_VEHICLE = 8   # per-vehicle demand (world models with vehicle_exponent)
+KEEP = 9             # thinning of per-vehicle requests by the number of vehicles in the cell
 
 
 def _mul32(x, c):

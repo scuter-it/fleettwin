@@ -247,3 +247,56 @@ def test_bonus_zones_are_read_when_present_and_optional_otherwise(tmp_path):
     write_model(cattive, cells, bonus_pct=torch.full((len(cells),), -1.0))
     with pytest.raises(ValueError, match="bonus_pct"):
         load_world_model(cattive)
+
+
+@pytest.mark.parametrize("mode,device", [("early", "cpu"), ("masked", "cpu"),
+                                         pytest.param("graph", "cuda", marks=CUDA)])
+def test_batched_matches_reference_with_demand_per_vehicle(tmp_path, mode, device):
+    """`vehicle_exponent` in the file: requests drawn per available vehicle and thinned by the cell's count."""
+    from fleettwin.sim_batched import simulate_batched
+
+    cells = irregular_cells()
+    base = write_model(tmp_path / "plain.npz", cells)
+    write_model(tmp_path / "pv.npz", cells, vehicle_exponent=torch.tensor(0.7, dtype=F64),
+                lam_base=base["lam_base"] * 4)
+    world = load_world_model(tmp_path / "pv.npz", FleetConfig(n_vehicles=30, p_fault_incident=0.02),
+                             OpsConfig(shifts=((6.0, 14.0),)), CityConfig(event_probability=0.5),
+                             days=1, step_seconds=300 if mode != "masked" else 900)
+    assert world.vehicle_exponent == pytest.approx(0.7) and world.keep_thr.shape == (31,)
+    plans_list = [BASELINE] + plan_grid()[1:4]
+    arrays = plan_arrays(plans_list, step_seconds=world.step_seconds)
+    scenarios = torch.tensor([0, 3, 11])
+    out = simulate_batched(world, arrays, scenarios, device=device, chunk_scenarios=2, mode=mode)
+    for k in range(len(plans_list)):
+        plan = {n: a[k] for n, a in arrays.items()}
+        for j, m in enumerate(scenarios):
+            ref = simulate_reference(world, plan, int(m))
+            for name, value in ref["kpi"].items():
+                assert out["kpi"][name][k, j] == value, (name, k, m)
+            for name, value in ref["state"].items():
+                assert torch.equal(out["state"][name][k, j], value), (name, k, m)
+    assert out["kpi"]["served"].sum() > 0
+
+
+def test_demand_per_vehicle_grows_with_the_vehicles_present(tmp_path):
+    """Same rates, same draws: theta = 1 gives every vehicle its own customers, theta -> 0 the old cell demand."""
+    cells = irregular_cells()
+    base = write_model(tmp_path / "plain.npz", cells)
+    served = {}
+    for theta in (1.0, 0.2):
+        write_model(tmp_path / f"pv{theta}.npz", cells, vehicle_exponent=torch.tensor(theta, dtype=F64),
+                    lam_base=base["lam_base"] * 3)
+        world = load_world_model(tmp_path / f"pv{theta}.npz", FleetConfig(n_vehicles=60), days=2)
+        n = torch.bincount(world.init["cell"], minlength=world.n_cells)
+        assert n.max() >= 3                                   # some cells hold several vehicles
+        plan = {k: v[0] for k, v in plan_arrays([BASELINE], step_seconds=world.step_seconds).items()}
+        served[theta] = sum(simulate_reference(world, plan, m)["kpi"]["requests"] for m in range(4))
+    assert served[1.0] > 1.3 * served[0.2]
+
+
+@pytest.mark.parametrize("theta, walk, message", [(1.5, 0, "vehicle_exponent"), (0.0, 0, "vehicle_exponent"),
+                                                  (0.7, 1, "walk_rings")])
+def test_invalid_demand_per_vehicle_is_rejected(tmp_path, theta, walk, message):
+    write_model(tmp_path / "bad.npz", irregular_cells(), vehicle_exponent=torch.tensor(theta, dtype=F64))
+    with pytest.raises(ValueError, match=message):
+        load_world_model(tmp_path / "bad.npz", city=CityConfig(walk_rings=walk))
