@@ -157,6 +157,8 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
         "op_cell": torch.full((B,), world.depot, **i64),
         "op_free": torch.zeros(B, **i64),
         "batteries": torch.full((B,), ops.battery_capacity, **i64),
+        # Vehicles relocated in the shift under way, per row: the cap P["max_rel"] applies to it.
+        "rel_done": torch.zeros(B, **i64),
     }
     if timed:
         s["trip_destination"] = torch.full_like(s["cell"], -1)
@@ -169,6 +171,7 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
         """Advance the state in s by one step. t is a Python int or a 0-d int64 device tensor."""
         cell, soc, idle, fault, busy = s["cell"], s["soc"], s["idle"], s["fault"], s["busy"]
         op_cell, op_free, batteries = s["op_cell"], s["op_free"], s["batteries"]
+        rel_done = s["rel_done"]
         trip_destination = s.get("trip_destination")
         step_start, step_end = t * S, (t + 1) * S
         label = t if isinstance(t, int) else "graph"  # never format a device tensor
@@ -180,6 +183,7 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
         if kind.shift_start:
             op_cell.fill_(world.depot)
             batteries.fill_(ops.battery_capacity)
+            rel_done.fill_(0)
             op_free = torch.clamp(op_free, min=step_start)
 
         # ---------------- field operations ----------------
@@ -198,7 +202,7 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
                     c1 = free & (fault == 0) & below_mand
                     c2 = free & (fault == 1)
                     c3 = (free & (fault == 0) & ~below_mand & (idle >= P["idle"])
-                          & ~tb.in_centre[cell])
+                          & ~tb.in_centre[cell] & (rel_done[:, None] < P["max_rel"]))
                     cls = torch.full_like(cell, 4)
                     cls = torch.where(c3, 3, cls)
                     cls = torch.where(c2, 2, cls)
@@ -221,7 +225,9 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
                     is_p = vidx == p[:, None]
 
                     # Partner for the two-slot van.
-                    elig_q = (torch.where(is_inc[:, None], free & (fault >= 2), c3) & ~is_p
+                    # Room for two relocated vehicles, not just one: otherwise the van goes alone.
+                    room2 = rel_done[:, None] + 2 <= P["max_rel"]
+                    elig_q = (torch.where(is_inc[:, None], free & (fault >= 2), c3 & room2) & ~is_p
                               & (d_p <= P["pair_r"]) & is_pick[:, None])
                     key_q = torch.where(elig_q, d_p * V + vidx, INF)
                     best_q, q = key_q.min(dim=1)
@@ -294,6 +300,7 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
                     n_moved = 1 + hq
                     k["recovered"] += torch.where(is_inc, n_moved, 0)
                     k["relocated"] += torch.where(is_rel, n_moved, 0)
+                    rel_done = rel_done + torch.where(is_rel, n_moved, 0)
                     k["reloads"] += is_reload.long()
                     k["swaps"] += torch.where(is_swap, n_sel, 0)
                     k["repairs"] += is_rep.long()
@@ -379,7 +386,7 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
             k["in_service_steps"] += in_service.sum(1)
 
         s.update(cell=cell, soc=soc, idle=idle, fault=fault, busy=busy,
-                 op_cell=op_cell, op_free=op_free, batteries=batteries)
+                 op_cell=op_cell, op_free=op_free, batteries=batteries, rel_done=rel_done)
         if timed:
             s["trip_destination"] = trip_destination
 

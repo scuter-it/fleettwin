@@ -54,4 +54,5 @@ def plan_arrays(plans: list, *, step_seconds: int = STEP_SECONDS) -> dict:
         "target": torch.tensor([p.relocation_target for p in plans], dtype=torch.int64),
         "pair_r": torch.tensor([p.pair_radius_m for p in plans], dtype=torch.int64),
         "pen": torch.tensor([p.class_penalty_m for p in plans], dtype=torch.int64),
+        "max_rel": torch.tensor([p.max_relocations_per_shift for p in plans], dtype=torch.int64),
     }
