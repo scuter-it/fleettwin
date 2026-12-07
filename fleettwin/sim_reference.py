@@ -16,7 +16,7 @@ Each step: (1) arrivals, (2) field operations if a shift is on, (3) rentals.
 import torch
 
 from . import rng
-from .world import OD_SCALE, WALK_DRAWS, World, walk_threshold
+from .world import OD_SCALE, WALK_DRAWS, World, check_start_cells, walk_threshold
 
 INF = 1 << 62
 KPI_NAMES = ("requests", "served", "lost", "swaps", "repairs", "relocated", "recovered",
@@ -43,9 +43,13 @@ def _match(avail, demand, cell, soc, V, C, vidx):
     return avail & (rank < demand_ext[cellkey])
 
 
-def simulate_reference(world: World, plan: dict, m: int) -> dict:
-    """Simulate plan (dict of scalar parameters) under scenario id m."""
+def simulate_reference(world: World, plan: dict, m: int, start_cells=None) -> dict:
+    """Simulate plan (dict of scalar parameters) under scenario id m.
+
+    start_cells (optional) is this candidate's layout: one start cell per vehicle, [V] or [1, V].
+    """
     plan = {n: int(v) for n, v in plan.items()}
+    sc = check_start_cells(start_cells, 1, world.n_vehicles, world.n_cells)
     C, V, T, S = world.n_cells, world.n_vehicles, world.n_steps, world.step_seconds
     ops, fl = world.ops, world.fleet
     dist, trav = world.dist_m, world.travel_s
@@ -55,7 +59,7 @@ def simulate_reference(world: World, plan: dict, m: int) -> dict:
     min_rent = fl.min_rentable_permille
     t3, t2, t1 = world.fault_thr
 
-    cell = world.init["cell"].clone()
+    cell = world.init["cell"].clone() if sc is None else sc[0].clone()
     soc = world.init["soc"].clone()
     idle = world.init["idle"].clone()
     fault = world.init["fault"].clone()
