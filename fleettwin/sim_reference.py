@@ -96,6 +96,7 @@ def simulate_reference(world: World, plan: dict, m: int, start_cells=None) -> di
     walk_draws = torch.arange(WALK_DRAWS)[:, None]
 
     op_cell, op_free, batteries = world.depot, 0, ops.battery_capacity
+    rel_done = 0                     # vehicles relocated in the shift under way (plan["max_rel"])
     k = dict.fromkeys(KPI_NAMES, 0)
 
     for t in range(T):
@@ -107,6 +108,7 @@ def simulate_reference(world: World, plan: dict, m: int, start_cells=None) -> di
             idle[arrived] = 0
         if world.shift_start[t]:
             op_cell, batteries = world.depot, ops.battery_capacity
+            rel_done = 0
             op_free = max(op_free, step_start)
 
         # ---------------- field operations ----------------
@@ -123,6 +125,8 @@ def simulate_reference(world: World, plan: dict, m: int, start_cells=None) -> di
                 c2 = free & (fault == 1)
                 c3 = (free & (fault == 0) & ~below_mand & (idle >= plan["idle"])
                       & ~in_centre[cell])
+                if rel_done >= plan["max_rel"]:
+                    c3 = torch.zeros_like(c3)        # the shift's relocation cap is spent
                 cls = torch.full((V,), 4, dtype=torch.int64)
                 cls[c3] = 3
                 cls[c2] = 2
@@ -142,6 +146,8 @@ def simulate_reference(world: World, plan: dict, m: int, start_cells=None) -> di
                         elig_q = free & (fault >= 2)
                     else:
                         elig_q = c3.clone()
+                        if rel_done + 2 > plan["max_rel"]:
+                            elig_q = torch.zeros_like(elig_q)   # room for one vehicle, not two
                     elig_q[p] = False
                     elig_q &= d_p <= plan["pair_r"]
                     key_q = torch.where(elig_q, _key_unique(d_p, V, vidx), INF)
@@ -183,6 +189,7 @@ def simulate_reference(world: World, plan: dict, m: int, start_cells=None) -> di
                         k["recovered"] += len(moved)
                     else:
                         k["relocated"] += len(moved)
+                        rel_done += len(moved)
                     op_cell = drop
 
                 elif p_cls == 1 and batteries == 0:

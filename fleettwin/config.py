@@ -91,9 +91,13 @@ class Policy:
                                            # 2 = emptiest bonus zone (the rule the Milan operators follow)
     pair_radius_m: int = 1500              # second vehicle on the two-slot van
     class_penalty_m: int = 10_000_000      # large = strict priority between task classes
+    max_relocations_per_shift: int = 10**9  # vehicles the operator may relocate in one shift;
+                                            # the default is no cap, which is today's behaviour
 
     def __post_init__(self):
         if self.swap_opportunistic_permille < self.swap_mandatory_permille:
             raise ValueError("swap_opportunistic_permille must be >= swap_mandatory_permille")
+        if self.max_relocations_per_shift < 0:
+            raise ValueError("max_relocations_per_shift must be >= 0")
         if self.relocation_target not in (0, 1, 2):
             raise ValueError("relocation_target must be 0 (centre), 1 (demand) or 2 (bonus zone)")
