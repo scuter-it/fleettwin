@@ -25,7 +25,7 @@ import torch
 
 from . import rng
 from .sim_reference import KPI_NAMES
-from .world import OD_SCALE, WALK_DRAWS, World, check_start_cells, walk_threshold
+from .world import KEEP_DRAWS, OD_SCALE, WALK_DRAWS, World, check_start_cells, walk_threshold
 
 INF = 1 << 62
 MODES = ("early", "masked", "graph")
@@ -55,7 +55,9 @@ class DeviceTables:
         self.pthr = t(world.poisson_thr)
         self.fc = t(world.forecast_milli)
         self.in_centre = t(world.in_centre, torch.bool)
+        self.is_bonus = None if world.is_bonus is None else t(world.is_bonus, torch.bool)
         self.nb = None if world.neighbours is None else t(world.neighbours)
+        self.keep_thr = None if world.keep_thr is None else t(world.keep_thr)
         self.init = {k: t(v) for k, v in world.init.items()}
 
 
@@ -70,6 +72,7 @@ def simulate_batched(world: World, plans: dict, scenario_ids, device="cpu",
     by elapsed hour and cell as a [K, M, H, C] int64 tensor. mode is one of
     MODES (see the module docstring); every mode gives identical results.
     """
+    world.check_relocation_targets(plans["target"])
     scenario_ids = torch.as_tensor(scenario_ids, dtype=torch.int64)
     device = torch.device(device)
     if mode not in MODES:
@@ -147,6 +150,8 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
     arange_v = torch.arange(V, **i64).repeat(B, 1)
     walk_thr = walk_threshold(world.city)
     walk_draws = torch.arange(WALK_DRAWS, **i64)
+    keep_draws = torch.arange(KEEP_DRAWS, **i64)
+    variant_b = variant.repeat(K)                                       # [B]
 
     # State carried from step to step. step() rebinds the entries of this dict.
     s = {
@@ -239,6 +244,9 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
                     key_c = torch.where(tb.in_centre[None, :], counts * C + cidx, INF)
                     key_d = (10**9 - (fc_t[None, :] - 1000 * counts)) * C + cidx
                     target = torch.where(P["target"][:, 0] == 0, key_c.argmin(1), key_d.argmin(1))
+                    if tb.is_bonus is not None:
+                        key_b = torch.where(tb.is_bonus[None, :], counts * C + cidx, INF)
+                        target = torch.where(P["target"][:, 0] == 2, key_b.argmin(1), target)
                     drop = torch.where(is_inc, world.workshop, target)
                     last = torch.where(has_q, q_cell, p_cell)
                     hq = has_q.long()
@@ -310,9 +318,23 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
             # In service = rentable now or on a ride (the turnover denominator).
             in_service = (avail | (trip_destination >= 0)) if timed else avail
             demand_steps = t * draws_per_step + substeps
-            u = rng.counter_hash(seed, rng.DEMAND, m_t[:, None], demand_steps[:, None], cidx)
-            thr = tb.pthr[variant[:, None], demand_steps]
-            demand = rep((u[..., None] >= thr).sum((1, 3)))                 # [B, C]
+            if tb.keep_thr is None:
+                u = rng.counter_hash(seed, rng.DEMAND, m_t[:, None], demand_steps[:, None], cidx)
+                thr = tb.pthr[variant[:, None], demand_steps]
+                demand = rep((u[..., None] >= thr).sum((1, 3)))             # [B, C]
+            else:
+                # Demand per vehicle (sim_reference.vehicle_demand): each available vehicle draws its cell's
+                # Poisson requests, kept with probability n**(theta-1), n = available vehicles in the cell.
+                uv = rep(rng.counter_hash(seed, rng.DEMAND_VEHICLE, m_t[:, None], demand_steps[:, None], vidx))
+                thr = tb.pthr[variant_b[:, None, None], demand_steps[None, :, None], cell[:, None, :]]  # [B, D, V, K]
+                draws = torch.where(avail, (uv[..., None] >= thr).sum((1, 3)), 0)          # [B, V]
+                uk = rep(rng.counter_hash(seed, rng.KEEP, m_t[:, None],
+                                          (t * KEEP_DRAWS + keep_draws)[:, None], vidx))   # [B, J, V]
+                n = torch.zeros(B, C + 1, **i64).scatter_add_(1, torch.where(avail, cell, C),
+                                                              torch.ones_like(cell))
+                kthr = tb.keep_thr[n.gather(1, cell)]                                       # [B, V]
+                kept = ((uk < kthr[:, None, :]) & (keep_draws[None, :, None] < draws[:, None, :])).sum(1)
+                demand = torch.zeros(B, C, **i64).scatter_add_(1, cell, kept)
             def match(avail_now, demand_now):
                 cellkey = torch.where(avail_now, cell, C)
                 key = cellkey * (1001 * V) + (1000 - soc) * V + vidx
