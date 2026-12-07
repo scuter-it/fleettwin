@@ -25,7 +25,7 @@ import torch
 
 from . import rng
 from .sim_reference import KPI_NAMES
-from .world import OD_SCALE, WALK_DRAWS, World, walk_threshold
+from .world import OD_SCALE, WALK_DRAWS, World, check_start_cells, walk_threshold
 
 INF = 1 << 62
 MODES = ("early", "masked", "graph")
@@ -61,7 +61,7 @@ class DeviceTables:
 
 def simulate_batched(world: World, plans: dict, scenario_ids, device="cpu",
                      chunk_scenarios: int | None = None, tables: DeviceTables | None = None,
-                     *, track_spatial: bool = False, mode: str = "early") -> dict:
+                     *, track_spatial: bool = False, mode: str = "early", start_cells=None) -> dict:
     """Simulate every plan in `plans` (from plan_arrays) under every scenario id.
 
     Returns KPI tensors of shape [K, M] (int64, on the CPU). Scenarios can be processed
@@ -77,11 +77,12 @@ def simulate_batched(world: World, plans: dict, scenario_ids, device="cpu",
     if mode == "graph" and device.type != "cuda":
         raise ValueError('mode="graph" needs a CUDA device')
     tables = tables or DeviceTables(world, device)
+    start_cells = check_start_cells(start_cells, len(plans["mand"]), world.n_vehicles, world.n_cells)
     chunk = chunk_scenarios or len(scenario_ids)
     parts = []
     for i in range(0, len(scenario_ids), chunk):
         parts.append(_simulate_chunk(world, plans, scenario_ids[i:i + chunk], device, tables,
-                                     track_spatial, mode))
+                                     track_spatial, mode, start_cells))
     kpi = {n: torch.cat([p["kpi"][n] for p in parts], dim=1) for n in KPI_NAMES}
     state = {n: torch.cat([p["state"][n] for p in parts], dim=1) for n in parts[0]["state"]}
     output = {"kpi": kpi, "state": state}
@@ -111,7 +112,7 @@ def _row(table, t):
 
 
 def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial: bool,
-                    mode: str = "early") -> dict:
+                    mode: str = "early", start_cells=None) -> dict:
     C, V, T, S = world.n_cells, world.n_vehicles, world.n_steps, world.step_seconds
     ops, fl = world.ops, world.fleet
     K, M = len(plans["mand"]), len(scen)
@@ -149,7 +150,10 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
 
     # State carried from step to step. step() rebinds the entries of this dict.
     s = {
-        "cell": tb.init["cell"][None, :].repeat(B, 1),
+        # One layout per candidate when start_cells is given: row b = k * M + m, so the K rows of
+        # start_cells repeat M times each, exactly like the plan parameters above.
+        "cell": (tb.init["cell"][None, :].repeat(B, 1) if start_cells is None
+                 else start_cells.to(device).repeat_interleave(M, dim=0)),
         "soc": tb.init["soc"][None, :].repeat(B, 1),
         "idle": tb.init["idle"][None, :].repeat(B, 1),
         "fault": tb.init["fault"][None, :].repeat(B, 1),

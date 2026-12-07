@@ -258,6 +258,26 @@ def neighbour_table(cells: list) -> torch.Tensor:
 WALK_DRAWS = 8   # per cell and step, at most this many unserved requests draw whether to walk
 
 
+def check_start_cells(start_cells, n_plans: int, n_vehicles: int, n_cells: int):
+    """Validate a per-candidate start layout: [plans, vehicles] of cell indices, one row per candidate.
+
+    None keeps today's behaviour: every candidate starts from the world model's own fleet positions.
+    Only the position changes; battery, faults, idle time and trips stay those of the world model, so
+    two candidates differ by where their vehicles are and by nothing else.
+    """
+    if start_cells is None:
+        return None
+    sc = torch.as_tensor(start_cells, dtype=torch.int64)
+    if sc.dim() == 1:
+        sc = sc[None, :]
+    if sc.shape != (n_plans, n_vehicles):
+        raise ValueError(f"start_cells must have shape [{n_plans}, {n_vehicles}] (one start cell per "
+                         f"candidate and vehicle), got {list(sc.shape)}")
+    if n_vehicles and (int(sc.min()) < 0 or int(sc.max()) >= n_cells):
+        raise ValueError(f"start_cells must be cell indices in 0..{n_cells - 1}")
+    return sc.contiguous()
+
+
 def check_walk_rings(city: CityConfig) -> None:
     if city.walk_rings not in (0, 1):
         raise ValueError("walk_rings must be 0 (same cell) or 1 (neighbouring cells)")
