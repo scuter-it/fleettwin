@@ -71,6 +71,8 @@ class World:
                                                # per cell, the default; theta = a cell with n available vehicles gets
                                                # Poisson(lam * n**theta) requests, lam being the rate for one vehicle
     keep_thr: torch.Tensor | None = None       # [V+1] int64, keep_thr[n] = n**(theta-1) on 32-bit uniforms
+    scenario_days: int = 0                     # >0: each demand variant is a real day, and scenario m is
+                                               # day m % scenario_days of the window (no level/event variants)
 
     def check_relocation_targets(self, targets) -> None:
         """A plan may only ask for bonus-zone relocation when the world model carries bonus zones."""
@@ -95,8 +97,16 @@ class World:
         return self.poisson_thr.shape[0]
 
     def scenario_variants(self, scenario_ids) -> torch.Tensor:
-        """Demand variant (level x event) of each scenario id."""
+        """Demand variant of each scenario id.
+
+        Normally the variant is a demand level crossed with the evening event.
+        With scenario_days the variants are real days instead, and the
+        scenarios cycle through them, so every day gets the same number of
+        scenarios however many are run.
+        """
         m = torch.as_tensor(scenario_ids, dtype=torch.int64)
+        if self.scenario_days:
+            return m % self.scenario_days
         q_count = len(self.city.demand_levels)
         q = rng.counter_hash(self.scenario_seed, rng.LEVEL, m) % q_count
         e_thr = int(self.city.event_probability * rng.U32)

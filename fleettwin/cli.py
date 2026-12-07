@@ -61,6 +61,9 @@ def main(argv=None):
     ap.add_argument("--use-days", action="store_true",
                     help="use the file's day axis (lam_days, from city-mapper `days`); no demand variants")
     ap.add_argument("--first-day", type=int, default=0, help="with --use-days: index of the first day")
+    ap.add_argument("--scenario-days", type=int, default=0,
+                    help="with --use-days: offer this many real days as the scenarios themselves "
+                         "(scenario m lives day m %% n), instead of a +/-30%% draw and an evening event")
     ap.add_argument("--step-seconds", type=int, default=300, choices=[300, 900],
                     help="simulation step (world model only)")
     ap.add_argument("--shift", action="append", metavar="START:HOURS",
@@ -95,7 +98,8 @@ def main(argv=None):
         world = load_world_model(args.world_model, fleet, ops,
                                  CityConfig(walk_rings=args.walk_rings, walk_probability=args.walk_probability),
                                  days=args.days, start_weekday=args.start_weekday, step_seconds=args.step_seconds,
-                                 use_days=args.use_days, first_day=args.first_day)
+                                 use_days=args.use_days, first_day=args.first_day,
+                                 scenario_days=args.scenario_days)
     else:
         world = build_world(CityConfig(radius_rings=args.rings, walk_rings=args.walk_rings,
                                        walk_probability=args.walk_probability), fleet, ops)
