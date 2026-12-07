@@ -65,6 +65,8 @@ class World:
     source: dict | None = None                 # provenance of an externally built World model
     neighbours: torch.Tensor | None = None     # [6, C] int64: the cell one step away in each of the six H3
                                                # directions, or C when it is outside the grid (walk_rings)
+    scenario_days: int = 0                     # >0: each demand variant is a real day, and scenario m is
+                                               # day m % scenario_days of the window (no level/event variants)
 
     def od_at_step(self, step: int) -> torch.Tensor:
         if self.od_band_by_step is None:
@@ -80,8 +82,16 @@ class World:
         return self.poisson_thr.shape[0]
 
     def scenario_variants(self, scenario_ids) -> torch.Tensor:
-        """Demand variant (level x event) of each scenario id."""
+        """Demand variant of each scenario id.
+
+        Normally the variant is a demand level crossed with the evening event.
+        With scenario_days the variants are real days instead, and the
+        scenarios cycle through them, so every day gets the same number of
+        scenarios however many are run.
+        """
         m = torch.as_tensor(scenario_ids, dtype=torch.int64)
+        if self.scenario_days:
+            return m % self.scenario_days
         q_count = len(self.city.demand_levels)
         q = rng.counter_hash(self.scenario_seed, rng.LEVEL, m) % q_count
         e_thr = int(self.city.event_probability * rng.U32)

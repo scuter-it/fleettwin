@@ -66,7 +66,7 @@ def _is_int(t: torch.Tensor) -> bool:
 
 def timed_tables(lam, bands, od, distance, duration, *, city: CityConfig, fleet: FleetConfig,
                  n_steps: int, step_seconds: int, start_weekday: int, event_cell: int,
-                 lam_days=None, day_types=None) -> dict:
+                 lam_days=None, day_types=None, day_offsets=None) -> dict:
     """Integer World tables from 5-minute weekday/weekend demand tables.
 
     lam [2, 288, C] expected requests per slot; bands [2, 288] indices into od
@@ -77,6 +77,15 @@ def timed_tables(lam, bands, od, distance, duration, *, city: CityConfig, fleet:
     day d of the horizon uses lam_days[d] and the bands of day_types[d] instead
     of the weekday or weekend table chosen by start_weekday. The forecast
     lookahead past the last day uses the last day.
+
+    With day_offsets [NV] as well, one demand variant is built per offset: the
+    horizon of variant v starts at day day_offsets[v] of lam_days, so every
+    scenario lives a different real day instead of a scaled copy of the same
+    one. The demand levels and the evening event are not used. The planner's
+    forecast stays single and is built from the mean of the offered days,
+    because the operator plans without knowing which day it will turn out to
+    be. Every offered day must be of the same type, since the engines take the
+    origin-destination band of a step as fixed across scenarios.
     """
     lam, od, distance, duration = _float(lam), _float(od), _float(distance), _float(duration)
     bands = bands.long()
@@ -94,13 +103,28 @@ def timed_tables(lam, bands, od, distance, duration, *, city: CityConfig, fleet:
     lookahead = int(city.forecast_lookahead_h * 12)
     elapsed = torch.arange(fine_count + lookahead + 1)
     slots = elapsed % SLOTS_PER_DAY
+    rate_by_variant = None
     if lam_days is None:
         days = ((start_weekday + elapsed // SLOTS_PER_DAY) % 7 >= 5).long()
         fine_rate = lam[days, slots]
-    else:
+    elif day_offsets is None:
         day = torch.clamp(elapsed // SLOTS_PER_DAY, max=len(lam_days) - 1)
         days = day_types.long()[day]
         fine_rate = _float(lam_days)[day, slots]
+    else:
+        offsets = torch.as_tensor(day_offsets, dtype=torch.int64)
+        day = torch.clamp(offsets[:, None] + (elapsed // SLOTS_PER_DAY)[None, :], max=len(lam_days) - 1)
+        per_variant_type = day_types.long()[day]
+        # Only the simulated steps matter: the forecast lookahead reaches into the next day, which may
+        # well be of the other type, and it feeds the planner's forecast, not an origin-destination band.
+        simulated = per_variant_type[:, :fine_count]
+        if (simulated != simulated[:1]).any():
+            raise ValueError("Days offered as scenarios must all be of the same type "
+                             "(weekday or weekend), because a step's origin-destination band is "
+                             "the same for every scenario")
+        days = per_variant_type[0]
+        rate_by_variant = _float(lam_days)[day, slots[None, :]]        # [NV, n, C]
+        fine_rate = rate_by_variant.mean(dim=0)
     band_rows = bands[days[:fine_count], slots[:fine_count]].reshape(n_steps, draws_per_step)
     if (band_rows != band_rows[:, :1]).any():
         raise ValueError("A simulation step crosses an origin-destination band boundary")
@@ -111,9 +135,13 @@ def timed_tables(lam, bands, od, distance, duration, *, city: CityConfig, fleet:
     active = (first <= fine_steps) & (fine_steps < stop)
     event = torch.zeros_like(fine_rate[:fine_count])
     event[active, event_cell] = city.event_extra_requests / max(int(active.sum()), 1)
-    levels = torch.tensor(city.demand_levels, dtype=F64)[:, None, None]
-    variant_rates = levels * fine_rate[None, :fine_count]
-    poisson_thr = _poisson_thresholds(torch.cat((variant_rates, variant_rates + event)), city.poisson_kmax)
+    if rate_by_variant is None:
+        levels = torch.tensor(city.demand_levels, dtype=F64)[:, None, None]
+        variant_rates = levels * fine_rate[None, :fine_count]
+        variant_rates = torch.cat((variant_rates, variant_rates + event))
+    else:
+        variant_rates = rate_by_variant[:, :fine_count]
+    poisson_thr = _poisson_thresholds(variant_rates, city.poisson_kmax)
 
     prefix = torch.cat((torch.zeros(1, count, dtype=F64), _cumsum(fine_rate, 0)))
     boundaries = torch.arange(n_steps) * draws_per_step
@@ -123,7 +151,12 @@ def timed_tables(lam, bands, od, distance, duration, *, city: CityConfig, fleet:
     od_flat = (torch.arange(count)[None, :, None] * OD_SCALE + cumulative).reshape(len(od), -1)
     trip_permille = torch.ceil(distance * fleet.consumption_permille_per_km / 1000).long()
     trip_steps = torch.ceil(duration / step_seconds).long()
-    attract = lam[int(start_weekday >= 5)].sum(dim=0) if lam_days is None else _float(lam_days)[0].sum(dim=0)
+    if lam_days is None:
+        attract = lam[int(start_weekday >= 5)].sum(dim=0)
+    elif day_offsets is None:
+        attract = _float(lam_days)[0].sum(dim=0)
+    else:
+        attract = fine_rate[:SLOTS_PER_DAY].sum(dim=0)   # the mean of the offered first days
     return {
         "poisson_thr": poisson_thr, "forecast_milli": forecast, "od_flat": od_flat,
         "od_band_by_step": band_rows[:, 0].contiguous(), "demand_steps_per_step": draws_per_step,
@@ -150,7 +183,8 @@ def validate_timed(lam, bands, od, distance, duration, count):
 
 def day_tables(src: dict, count: int, days: int, first_day: int):
     """The days first_day .. first_day + days of the file's day axis (plus the next day, if any, for the
-    forecast lookahead), checked."""
+    forecast lookahead), checked. With days as scenarios the caller asks for a wider window: one horizon
+    per offered day."""
     if "lam_days" not in src or "day_type" not in src:
         raise ValueError("use_days needs lam_days and day_type in the world model")
     lam_days, day_type = src["lam_days"], src["day_type"]
@@ -166,10 +200,36 @@ def day_tables(src: dict, count: int, days: int, first_day: int):
     return lam_days[first_day:stop], day_type[first_day:stop]
 
 
+def same_type_offsets(src: dict, first_day: int, count: int, days: int) -> torch.Tensor:
+    """Offsets from first_day of the next `count` days of the same type as that day.
+
+    Days offered as scenarios must share a type, and in a calendar the two types alternate:
+    June 2026 has at most five weekdays in a row. Taking the days one after another would
+    therefore cap the scenarios at five, so they are picked by type instead, skipping the
+    days of the other kind. The window must leave room for the whole horizon after each
+    offered day.
+    """
+    if "day_type" not in src:
+        raise ValueError("scenario_days needs day_type in the world model")
+    day_type = src["day_type"]
+    if not isinstance(day_type, torch.Tensor) or day_type.ndim != 1 or not _is_int(day_type):
+        raise ValueError("Invalid day_type for scenario_days")
+    if not 0 <= first_day < len(day_type):
+        raise ValueError(f"Day {first_day} is outside the file's {len(day_type)} days")
+    wanted = int(day_type[first_day])
+    last_start = len(day_type) - days
+    offsets = [d - first_day for d in range(first_day, last_start + 1) if int(day_type[d]) == wanted]
+    if len(offsets) < count:
+        raise ValueError(f"From day {first_day} the file has {len(offsets)} days of type {wanted} with room "
+                         f"for a {days}-day horizon, fewer than the {count} asked as scenarios")
+    return torch.tensor(offsets[:count], dtype=torch.int64)
+
+
 def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = OpsConfig(),
                      city: CityConfig = CityConfig(), *, days: int = 1, step_seconds: int = 300,
                      scenario_seed: int = 1, start_weekday: int = 0, event_index: int = 0,
-                     repeat_shifts: bool = True, use_days: bool = False, first_day: int = 0) -> World:
+                     repeat_shifts: bool = True, use_days: bool = False, first_day: int = 0,
+                     scenario_days: int = 0) -> World:
     """Build a World from a schema-3 world model file.
 
     `city` only supplies scenario-generation settings (demand levels, event
@@ -180,6 +240,18 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
     [D, 288, C], `day_type` [D]): the horizon starts at day `first_day` of the
     file and each day has its own demand. The demand-level and evening-event
     variants are switched off, since the variety comes from the days.
+
+    scenario_days goes one step further: it offers that many real days as the
+    scenarios themselves, and scenario m lives day m % scenario_days. Where
+    `use_days` alone gives every scenario the same real days, this gives each
+    one a different day, so the spread between scenarios is the spread between
+    real days instead of a +/-30% draw and an evening event.
+
+    The days offered must all be of the same type, because the engines take a
+    step's origin-destination band as fixed across scenarios; mixing the two
+    would need both engines changed. They are therefore picked by type from
+    `first_day` on, skipping the days of the other kind: asking for twenty
+    days from a Monday gives the next twenty weekdays, not four weeks.
     """
     src = read_npz(path)
     if int(src.get("schema_version", -1)) != SCHEMA_VERSION:
@@ -213,14 +285,22 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
     event_cell = int(event_cells[event_index])
 
     n_steps = days * 86400 // step_seconds
-    lam_days = day_types = None
+    if scenario_days < 0:
+        raise ValueError("scenario_days cannot be negative")
+    if scenario_days and not use_days:
+        raise ValueError("scenario_days needs use_days: the days come from the file's day axis")
+    lam_days = day_types = day_offsets = None
     if use_days:
-        lam_days, day_types = day_tables(src, C, days, first_day)
+        span = days
+        if scenario_days:
+            day_offsets = same_type_offsets(src, first_day, scenario_days, days)
+            span = int(day_offsets[-1]) + days
+        lam_days, day_types = day_tables(src, C, span, first_day)
         city = replace(city, demand_levels=(1.0,), event_probability=0.0)
     tables = timed_tables(src["lam_base"], src["od_band_by_slot"], src["od"], src["trip_distance_m"],
                           src["trip_duration_s"], city=city, fleet=fleet, n_steps=n_steps,
                           step_seconds=step_seconds, start_weekday=start_weekday, event_cell=event_cell,
-                          lam_days=lam_days, day_types=day_types)
+                          lam_days=lam_days, day_types=day_types, day_offsets=day_offsets)
     attract = tables.pop("attract")
     shift_on, shift_start, shift_hours = shift_tables(ops, n_steps, step_seconds, repeat_shifts)
     ring = torch.tensor([h3.grid_distance(cells[centre], c) for c in cells], dtype=torch.int64)
@@ -230,7 +310,7 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
         depot=depot, workshop=workshop, event_cell=event_cell,
         dist_m=van_m.long().reshape(-1), travel_s=van_s.long().reshape(-1),
         fault_thr=fault_thresholds(fleet), shift_on=shift_on, shift_start=shift_start,
-        shift_hours=shift_hours, scenario_seed=scenario_seed,
+        shift_hours=shift_hours, scenario_seed=scenario_seed, scenario_days=scenario_days,
         cell_features=src.get("features"),
         feature_names=tuple(src["feature_names"]) if "feature_names" in src else (),
         event_cells=event_cells,
