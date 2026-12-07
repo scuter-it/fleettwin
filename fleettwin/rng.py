@@ -24,6 +24,7 @@ DURATION = 6
 WALK = 7
 DEMAND_VEHICLE = 8   # per-vehicle demand (world models with vehicle_exponent)
 KEEP = 9             # thinning of per-vehicle requests by the number of vehicles in the cell
+CAPTURE = 10         # users per cell: does a request find one of the n vehicles (schema 4)
 
 
 def _mul32(x, c):

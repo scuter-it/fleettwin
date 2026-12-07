@@ -25,7 +25,7 @@ import torch
 
 from . import rng
 from .sim_reference import KPI_NAMES
-from .world import KEEP_DRAWS, OD_SCALE, WALK_DRAWS, World, check_start_cells, walk_threshold
+from .world import CAPTURE_DRAWS, KEEP_DRAWS, OD_SCALE, WALK_DRAWS, World, check_start_cells, walk_threshold
 
 INF = 1 << 62
 MODES = ("early", "masked", "graph")
@@ -58,6 +58,7 @@ class DeviceTables:
         self.is_bonus = None if world.is_bonus is None else t(world.is_bonus, torch.bool)
         self.nb = None if world.neighbours is None else t(world.neighbours)
         self.keep_thr = None if world.keep_thr is None else t(world.keep_thr)
+        self.capture_thr = None if world.capture_thr is None else t(world.capture_thr)
         self.init = {k: t(v) for k, v in world.init.items()}
 
 
@@ -152,6 +153,7 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
     walk_draws = torch.arange(WALK_DRAWS, **i64)
     keep_draws = torch.arange(KEEP_DRAWS, **i64)
     variant_b = variant.repeat(K)                                       # [B]
+    capture_draws = torch.arange(CAPTURE_DRAWS, **i64)
 
     # State carried from step to step. step() rebinds the entries of this dict.
     s = {
@@ -354,7 +356,17 @@ def _simulate_chunk(world, plans, scen, device, tb: DeviceTables, track_spatial:
                 demand_ext = torch.cat([demand_now, torch.zeros(B, 1, **i64)], dim=1)
                 return avail_now & (rank < demand_ext.gather(1, cellkey))
 
-            rented = match(avail, demand)
+            found = demand
+            if tb.capture_thr is not None:
+                # Each request finds one of the n available vehicles of its cell with probability
+                # 1 - (1 - capture_q)**n (see sim_reference); those who find none walk or are lost.
+                n_av = torch.zeros_like(demand).scatter_add_(1, cell, avail.long())
+                thr_c = tb.capture_thr[torch.clamp(n_av, max=tb.capture_thr.shape[0] - 1)]       # [B, C]
+                capture_steps = t * CAPTURE_DRAWS + capture_draws
+                uc = rep(rng.counter_hash(seed, rng.CAPTURE, m_t[:, None], capture_steps[:, None], cidx))  # [B, K, C]
+                found = demand - ((uc >= thr_c[:, None, :])
+                                  & (capture_draws[None, :, None] < demand[:, None, :])).sum(1)
+            rented = match(avail, found)
             rest = demand - torch.zeros_like(demand).scatter_add_(1, cell, rented.long())
             if world.city.walk_rings >= 1:
                 # Unserved requests try the six neighbouring cells, one direction per pass

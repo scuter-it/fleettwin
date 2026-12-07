@@ -16,7 +16,7 @@ Each step: (1) arrivals, (2) field operations if a shift is on, (3) rentals.
 import torch
 
 from . import rng
-from .world import KEEP_DRAWS, OD_SCALE, WALK_DRAWS, World, check_start_cells, walk_threshold
+from .world import CAPTURE_DRAWS, KEEP_DRAWS, OD_SCALE, WALK_DRAWS, World, check_start_cells, walk_threshold
 
 INF = 1 << 62
 KPI_NAMES = ("requests", "served", "lost", "swaps", "repairs", "relocated", "recovered",
@@ -93,6 +93,7 @@ def simulate_reference(world: World, plan: dict, m: int, start_cells=None) -> di
     vidx = torch.arange(V)
     cidx = torch.arange(C)
     walk_thr = walk_threshold(world.city)
+    capture_draws = torch.arange(CAPTURE_DRAWS)[:, None]
     walk_draws = torch.arange(WALK_DRAWS)[:, None]
 
     op_cell, op_free, batteries = world.depot, 0, ops.battery_capacity
@@ -245,7 +246,16 @@ def simulate_reference(world: World, plan: dict, m: int, start_cells=None) -> di
             demand = (u[..., None] >= thr).sum(dim=(0, 2))
         else:
             demand = vehicle_demand(world, m, t, variant, avail, cell)
-        rented = _match(avail, demand, cell, soc, V, C, vidx)
+        found = demand
+        if world.capture_thr is not None:
+            # Each request finds one of the n available vehicles of its cell with probability
+            # 1 - (1 - capture_q)**n, n at the start of the step (at most CAPTURE_DRAWS draws per cell
+            # and step; the same draw serves every plan). Those who find none walk or are lost below.
+            n_av = torch.bincount(cell[avail], minlength=C)
+            thr_c = world.capture_thr[torch.clamp(n_av, max=len(world.capture_thr) - 1)]
+            uc = rng.counter_hash(world.scenario_seed, rng.CAPTURE, m, t * CAPTURE_DRAWS + capture_draws, cidx)
+            found = demand - ((uc >= thr_c) & (capture_draws < demand)).sum(dim=0)
+        rented = _match(avail, found, cell, soc, V, C, vidx)
         if world.city.walk_rings >= 1:
             # Requests left unserved in their own cell try the six neighbouring cells, one
             # direction at a time. Each direction is a translation of the grid, so no two

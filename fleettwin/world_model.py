@@ -1,4 +1,4 @@
-"""Load a city World model exported by an upstream mapper (schema 3).
+"""Load a city World model exported by an upstream mapper (schema 3, or 4 with capture_q).
 
 The file fixes the context FleetTwin used to generate on its own: the cell set
 (any shape, not only a disk), van road distances and travel times, centre,
@@ -37,9 +37,13 @@ import torch
 from .config import CityConfig, FleetConfig, OpsConfig
 from .npz import read_npz
 from .world import (OD_SCALE, World, _poisson_thresholds, fault_thresholds, initial_fleet, shift_tables, check_walk_rings,
-                    neighbour_table, keep_thresholds)
+                    neighbour_table, keep_thresholds, capture_thresholds)
 
 SCHEMA_VERSION = 3
+# Schema 4 = schema 3 + `capture_q` (0 < q <= 1): `lam_base` and `lam_days` are users, and a user finds one of
+# the n available vehicles of the cell with probability 1 - (1 - q)**n. A reader that only knows schema 3
+# refuses these files instead of reading them as users served whenever a vehicle is there.
+SCHEMA_VERSIONS = (3, 4)
 SLOT_SECONDS = 300
 SLOTS_PER_DAY = 86400 // SLOT_SECONDS
 REQUIRED = ("cells", "centre_cell", "in_centre", "depot", "workshop", "event_cells",
@@ -238,7 +242,10 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
                      scenario_seed: int = 1, start_weekday: int = 0, event_index: int = 0,
                      repeat_shifts: bool = True, use_days: bool = False, first_day: int = 0,
                      scenario_days: int = 0) -> World:
-    """Build a World from a schema-3 world model file.
+    """Build a World from a schema-3 or schema-4 world model file.
+
+    Schema 4 adds `capture_q`: each request finds one of the n available vehicles of its cell with
+    probability 1 - (1 - q)**n before walking (walk_rings) or being lost. Schema 3 is q = 1.
 
     `city` only supplies scenario-generation settings (demand levels, event
     probability, size and timing, forecast lookahead, Poisson truncation);
@@ -262,8 +269,18 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
     days from a Monday gives the next twenty weekdays, not four weeks.
     """
     src = read_npz(path)
-    if int(src.get("schema_version", -1)) != SCHEMA_VERSION:
-        raise ValueError("Unsupported world model schema; expected 3")
+    schema = int(src.get("schema_version", -1))
+    if schema not in SCHEMA_VERSIONS:
+        raise ValueError("Unsupported world model schema; expected 3 or 4")
+    capture_q = 1.0
+    if schema == 4:
+        if "capture_q" not in src:
+            raise ValueError("World model schema 4 needs capture_q")
+        capture_q = float(src["capture_q"])
+        if not 0.0 < capture_q <= 1.0:
+            raise ValueError("capture_q must be in (0, 1]")
+    elif "capture_q" in src:
+        raise ValueError("capture_q needs world model schema 4")
     missing = [k for k in REQUIRED if k not in src]
     if missing:
         raise ValueError(f"World model is missing {missing}")
@@ -333,10 +350,14 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
         event_cells=event_cells,
         source=json.loads(src["source_json"]) if "source_json" in src else None,
         neighbours=neighbour_table(cells),
+        capture_q=capture_q, capture_thr=capture_thresholds(capture_q, fleet.n_vehicles),
         **tables,
     )
     check_walk_rings(city)
     if "vehicle_exponent" in src:
+        if capture_q < 1.0:
+            raise ValueError("capture_q (users per cell) and vehicle_exponent (demand per vehicle) exclude "
+                             "each other: give one of them")
         theta = src["vehicle_exponent"]
         if not isinstance(theta, torch.Tensor) or theta.numel() != 1 or not torch.isfinite(theta).all():
             raise ValueError("Invalid vehicle_exponent: expected one number in (0, 1]")

@@ -55,7 +55,7 @@ def main(argv=None):
     ap.add_argument("--cost-per-shift-hour", type=float, default=0.0, metavar="EUR",
                     help="logistics cost per shift hour (operator, mechanic and van together)")
     ap.add_argument("--cost-per-van-km", type=float, default=0.0, metavar="EUR")
-    ap.add_argument("--world-model", help="schema-3 world model file (e.g. Milan from SCM)")
+    ap.add_argument("--world-model", help="world model file, schema 3 or 4 (e.g. Milan from SCM; schema 4 adds capture_q)")
     ap.add_argument("--days", type=int, default=1, help="horizon in days (world model only)")
     ap.add_argument("--start-weekday", type=int, default=0, help="0 = Monday (world model only)")
     ap.add_argument("--use-days", action="store_true",

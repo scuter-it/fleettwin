@@ -31,7 +31,7 @@ Demand is Poisson per H3 cell and 15-minute step, with scenario-level demand lev
 ## City world model input
 
 By default, `build_world` generates a synthetic disk-shaped city. FleetTwin can
-instead load a city world model (schema 3, a `.npz` file) exported by the
+instead load a city world model (schema 3 or 4, a `.npz` file) exported by the
 Synthetic City Mapper (SCM), for example Milan built from OpenStreetMap:
 
 ```bash
@@ -44,6 +44,22 @@ from fleettwin.world_model import load_world_model
 world = load_world_model(path, FleetConfig(n_vehicles=130), OpsConfig(), CityConfig(),
                          days=1, step_seconds=300, start_weekday=0, event_index=0)
 ```
+
+### Users caught by the vehicles of their cell (schema 4, proposal)
+
+A schema-4 file is a schema-3 file plus `capture_q` (0 < q <= 1). `lam_base` and `lam_days` are then users:
+each request finds one of the n available vehicles of its cell with probability 1 - (1 - q)**n, n at the start
+of the step. The draw uses its own counter-based stream (`rng.CAPTURE`), so every plan sees the same users. A
+request that finds none is unserved, exactly like a request in a cell with no vehicle: it may walk to a
+neighbouring cell (`walk_rings`, `walk_probability`) or is lost.
+
+- q = 1 and schema-3 files are today's model, bit for bit: the draw is skipped.
+- A reader that only knows schema 3 refuses schema-4 files. It cannot read their users as "served whenever a
+  vehicle is there" without an error.
+- q is measured upstream (city-mapper `python -m scm.behavior capture`, from Atom app loads per hour, Aug–Nov
+  2026, cells with 1–5 vehicles): 0.45, 95% interval 0.35–0.55.
+- Tests: `tests/test_cattura_utenti.py`. Both engines agree in the four mode/device combinations, q = 1 changes
+  nothing, and a lower q serves a smaller share of the same requests.
 
 ### What the file supplies
 

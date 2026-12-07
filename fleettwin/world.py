@@ -83,6 +83,12 @@ class World:
             raise ValueError("relocation_target 2 (bonus zone) needs a world model with bonus_pct > 0 "
                              "in at least one cell; this one has none")
 
+    # Users caught by the vehicles of their cell (world model schema 4): a request finds one of the n available
+    # vehicles with probability 1 - (1 - capture_q)**n. capture_q = 1 (schema 3, the default) is "served when
+    # at least one vehicle is there", and then capture_thr is None and the engines skip the draw.
+    capture_q: float = 1.0
+    capture_thr: torch.Tensor | None = None    # [n_max + 1] int64 thresholds on 32-bit uniforms, by n
+
     def od_at_step(self, step: int) -> torch.Tensor:
         if self.od_band_by_step is None:
             return self.od_flat
@@ -281,6 +287,21 @@ def neighbour_table(cells: list) -> torch.Tensor:
 
 
 WALK_DRAWS = 8   # per cell and step, at most this many unserved requests draw whether to walk
+CAPTURE_DRAWS = 8   # per cell and step, at most this many requests draw whether they find a vehicle;
+                    # any request beyond them finds one when the cell has a vehicle (as with capture_q = 1)
+
+
+def capture_thresholds(q: float, n_max: int):
+    """Thresholds on 32-bit uniforms for finding one of n = 0..n_max vehicles, 1 - (1 - q)**n, or None for
+    q = 1 (no draw needed). Computed once in Python floats, so every device compares the same integers."""
+    from . import rng
+    q = float(q)
+    if not 0.0 < q <= 1.0:
+        raise ValueError("capture_q must be in (0, 1]")
+    if q == 1.0:
+        return None
+    return torch.tensor([min(int((1.0 - (1.0 - q) ** n) * rng.U32), rng.U32) for n in range(n_max + 1)],
+                        dtype=torch.int64)
 
 KEEP_DRAWS = 4   # per vehicle and step, at most this many per-vehicle requests draw whether they are kept
 
