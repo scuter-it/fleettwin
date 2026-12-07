@@ -336,7 +336,8 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
                           step_seconds=step_seconds, start_weekday=start_weekday, event_cell=event_cell,
                           lam_days=lam_days, day_types=day_types, day_offsets=day_offsets)
     attract = tables.pop("attract")
-    shift_on, shift_start, shift_hours = shift_tables(ops, n_steps, step_seconds, repeat_shifts)
+    shift_on, shift_start, shift_hours = shift_tables(ops, n_steps, step_seconds, repeat_shifts,
+                                                      start_weekday=start_weekday)
     ring = torch.tensor([h3.grid_distance(cells[centre], c) for c in cells], dtype=torch.int64)
     world = World(
         city=city, fleet=fleet, ops=ops, n_steps=n_steps, step_seconds=step_seconds,

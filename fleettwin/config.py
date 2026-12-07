@@ -76,6 +76,17 @@ class OpsConfig:
     battery_capacity: int = 15         # vehicle battery sets per van load
     workshop_repair_hours: float = 24.0
     max_jobs_per_step: int = 6
+    shift_weekdays: tuple | None = None  # days of the week that have a shift, Monday 0 to Sunday 6.
+                                         # None = every day, which is what the simulator did before and
+                                         # is still the default. Milan: (0,1,2,3,4) until 30 Nov 2026,
+                                         # (0,1,2,3,4,5) from 1 Dec. The weekday of day 0 of the horizon
+                                         # is start_weekday.
+
+    def __post_init__(self):
+        w = self.shift_weekdays
+        if w is not None and (not isinstance(w, (tuple, list)) or not len(w)
+                              or len(set(w)) != len(w) or any(d not in range(7) for d in w)):
+            raise ValueError("shift_weekdays must be distinct days from 0 (Monday) to 6 (Sunday), or None")
 
 
 @dataclass(frozen=True)

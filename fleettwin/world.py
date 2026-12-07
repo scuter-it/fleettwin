@@ -150,14 +150,22 @@ def fault_thresholds(fleet: FleetConfig) -> tuple:
     return t3, t2, t1
 
 
-def shift_tables(ops: OpsConfig, n_steps: int, step_seconds: int, repeat_shifts: bool):
-    """Steps inside a shift, steps where a shift starts, and total shift hours."""
+def shift_tables(ops: OpsConfig, n_steps: int, step_seconds: int, repeat_shifts: bool,
+                 start_weekday: int = 0):
+    """Steps inside a shift, steps where a shift starts, and total shift hours.
+
+    With ops.shift_weekdays the operator only works on those days of the week, counting day 0 of the
+    horizon as start_weekday: a day of rest simply has no shift, so nobody swaps or relocates and the
+    fleet runs down until the next working day. With None every day has a shift, as before.
+    """
     steps_per_hour = 3600 // step_seconds
     shift_on = torch.zeros(n_steps, dtype=torch.bool)
     shift_start = torch.zeros(n_steps, dtype=torch.bool)
     shift_hours = 0.0
     day_offsets = range(0, n_steps, 24 * steps_per_hour) if repeat_shifts else (0,)
-    for day_start in day_offsets:
+    for day_index, day_start in enumerate(day_offsets):
+        if ops.shift_weekdays is not None and (start_weekday + day_index) % 7 not in tuple(ops.shift_weekdays):
+            continue
         for start_h, dur_h in ops.shifts:
             s0 = day_start + int(start_h * steps_per_hour)
             s1 = day_start + int((start_h + dur_h) * steps_per_hour)
