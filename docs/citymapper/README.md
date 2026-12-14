@@ -16,7 +16,7 @@ python -m pip install -e '.[dev,citymapper]'
 python -m pytest tests/citymapper
 ```
 
-The extractor of the operator's own data (`scm.extractor`) is not part of this repository: it is bound to the
+The extractor of the operator's own data is not part of this repository: it is bound to the
 operator's data platform and stays private. What it produces, and what `scm.projection` and `scm.behavior` read,
 is a folder of clean tables (`clean/`): rides with H3 origin and destination, calendar and weather, tasks,
 damage, bonus zones and app loads. Any operator that writes that folder can calibrate the models below.
