@@ -4,3 +4,8 @@
 *.egg-info
 results
 __pycache__
+tests/citymapper
+scm
+configs
+private
+synthetic

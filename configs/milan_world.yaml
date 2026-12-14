@@ -1,0 +1,34 @@
+# World model of Milan from OpenStreetMap (schema 3). See docs/world-model.md.
+seed: 17
+h3_resolution: 8
+boundary:              # OSM relation 44915, Comune di Milano
+  name: Milano
+  admin_level: 8
+  buffer_rings: 0      # cells overlapping the boundary; raise to include the hinterland
+# Coarse screening box used while reading the regional extract.
+screening_bounds: {south: 45.30, north: 45.65, west: 8.95, east: 9.45}
+centre:                # Piazza del Duomo
+  lat: 45.4642
+  lng: 9.1900
+  radius_km: 1.8       # ASSUMED: approximately the Cerchia dei Bastioni
+# Depot and workshop of the field operators: PLACEHOLDER. The operator's real sites are not published;
+# they live in the private configuration. Without lat/lng the centre cell is used and labelled `assumed`.
+# To set them:
+# depot:
+#   lat: <latitude>
+#   lng: <longitude>
+#   data_origin: "observed: operator site"
+# workshop:
+#   lat: <latitude>
+#   lng: <longitude>
+#   data_origin: "observed: operator site"
+trips:
+  intra_cell_km: 1.0          # PLACEHOLDER
+  customer_speed_kmh: 15      # PLACEHOLDER: door-to-door rental speed
+  overhead_s: 120             # PLACEHOLDER: unlock, parking, lock
+  duration_sigma: 0.35        # PLACEHOLDER: log-normal spread of durations
+demand:
+  daily_intents: 40           # EXAMPLE: city-wide rental intents per day for the prior demand
+  weekend_factor: 0.9         # ASSUMED
+  od_distance_scale_km: 2.5   # ASSUMED
+  daily_intents_override: null  # with --snapshot: null uses the fitted training mean

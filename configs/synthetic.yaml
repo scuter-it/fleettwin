@@ -1,0 +1,21 @@
+seed: 17
+city:
+  center: [43.60, 3.88]
+  rings: 8
+  resolution: 8
+  centers: 3
+  density_scale: 0.65
+scenario:
+  start: 2026-10-12
+  days: 7
+  daily_intents: 60
+  energy_wh_per_km: 45
+fleet:
+  vehicles: 130
+  battery_wh: 1400
+  initial_soc: 0.9
+  charge_below_soc: 0.18
+  charge_seconds: 14400
+  repair_seconds: 7200
+  breakdown_probability: 0.02
+  damage_probability: 0.025
