@@ -153,6 +153,14 @@ Notes on the attributes:
 - **Sites**: depot and workshop come from the configuration. Without a
   location they fall back to the centre cell and are labelled `assumed`.
 
+## Days files per month
+
+`python -m scm.behavior days` builds one file with the demand of every date in `--dates`; geography,
+destinations, trip times, bonus zones and the fleet at midnight of the first day come from the `--base`
+scenario. A file covering a whole year with one base therefore starts every month from the fleet of the
+base's month. `configs/behavior_mesi.yaml` has one base per month (`base_gennaio` … `base_dicembre`):
+build one file per month with its own base to start each month from that month's fleet.
+
 ## Repository layout
 
 - `configs/` defines versioned configuration.
