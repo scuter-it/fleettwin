@@ -1,0 +1,32 @@
+# Runs the test suite on every push and pull request.
+#
+# Torch comes from the CPU-only wheel index: the full wheel is ~800 MB and brings CUDA
+# libraries this runner cannot use. Tests marked `cuda` skip themselves here; they run on
+# the A100 through `leonardo/giro_totale.sbatch`, which is also where the bit-for-bit
+# agreement between the two engines is proved.
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -e '.[dev]'
+
+      - name: Test
+        run: python -m pytest -q
