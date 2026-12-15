@@ -36,7 +36,7 @@ import torch
 
 from .config import CityConfig, FleetConfig, OpsConfig
 from .npz import read_npz
-from .world import (OD_SCALE, World, _poisson_thresholds, fault_thresholds, initial_fleet, shift_tables, check_walk_rings,
+from .world import (OD_SCALE, World, check_world, _poisson_thresholds, fault_thresholds, initial_fleet, shift_tables, check_walk_rings,
                     neighbour_table, keep_thresholds, capture_thresholds)
 
 SCHEMA_VERSION = 3
@@ -373,4 +373,5 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
                 or (start < 0).any() or start.sum() <= 0):
             raise ValueError("Invalid initial_vehicles: expected [cells] non-negative weights")
     world.init = initial_fleet(world, attract, start)
+    check_world(world)
     return world

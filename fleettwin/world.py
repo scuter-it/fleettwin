@@ -176,6 +176,95 @@ def shift_tables(ops: OpsConfig, n_steps: int, step_seconds: int, repeat_shifts:
     return shift_on, shift_start, shift_hours
 
 
+def check_world(w) -> None:
+    """Raise ValueError if a World is not internally consistent.
+
+    Four code paths build a World — the synthetic one here, `world_model.load_world_model`
+    for schema 3 and 4 files, `scm.adapters.world.build_world` for schema 1 and 2 learned
+    tables, and `ftrun.formato_b` for format B. They are not duplicates: they read different
+    inputs. What they do share is the object they hand to the two engines, and until now
+    nothing stated what that object has to look like. A reader that filled a field with the
+    wrong shape would reach the engines unchallenged.
+
+    This does not change a single number. It only refuses a World the engines could not use
+    correctly anyway, and says which field is wrong.
+    """
+    bad = []
+    def want(cond, msg):
+        if not cond:
+            bad.append(msg)
+
+    n, s = w.n_cells, w.n_steps
+    want(n == len(w.cells), f"n_cells {n} != len(cells) {len(w.cells)}")
+    want(s > 0, f"n_steps must be positive, is {s}")
+    want(w.step_seconds > 0, f"step_seconds must be positive, is {w.step_seconds}")
+
+    for name in ("ring", "in_centre"):
+        v = getattr(w, name)
+        want(tuple(v.shape) == (n,), f"{name} has shape {tuple(v.shape)}, expected ({n},)")
+
+    for name in ("depot", "workshop", "event_cell"):
+        v = getattr(w, name)
+        want(0 <= v < n, f"{name} is cell {v}, outside 0..{n - 1}")
+
+    for name in ("dist_m", "travel_s", "trip_permille"):
+        v = getattr(w, name)
+        want(tuple(v.shape) == (n * n,), f"{name} has shape {tuple(v.shape)}, expected ({n * n},)")
+
+    want(w.od_flat.shape[-1] == n * n,
+         f"od_flat last axis is {w.od_flat.shape[-1]}, expected {n * n}")
+    want(w.poisson_thr.shape[-2] == n,
+         f"poisson_thr cell axis is {w.poisson_thr.shape[-2]}, expected {n}")
+    want(tuple(w.forecast_milli.shape) == (s, n),
+         f"forecast_milli has shape {tuple(w.forecast_milli.shape)}, expected ({s}, {n})")
+    for name in ("shift_on", "shift_start"):
+        v = getattr(w, name)
+        want(tuple(v.shape) == (s,), f"{name} has shape {tuple(v.shape)}, expected ({s},)")
+    want(len(w.fault_thr) == 3, f"fault_thr has {len(w.fault_thr)} entries, expected 3")
+
+    # Optional fields: absent is fine, present and wrong is not.
+    if w.neighbours is not None:
+        want(w.neighbours.shape[-1] == n,
+             f"neighbours cell axis is {w.neighbours.shape[-1]}, expected {n}")
+    if w.is_bonus is not None:
+        want(tuple(w.is_bonus.shape) == (n,),
+             f"is_bonus has shape {tuple(w.is_bonus.shape)}, expected ({n},)")
+    if w.cell_features is not None:
+        want(w.cell_features.shape[0] == n,
+             f"cell_features has {w.cell_features.shape[0]} rows, expected {n}")
+        if w.feature_names is not None:
+            want(len(w.feature_names) == w.cell_features.shape[1],
+                 f"{len(w.feature_names)} feature names for "
+                 f"{w.cell_features.shape[1]} feature columns")
+    if w.od_band_by_step is not None:
+        want(tuple(w.od_band_by_step.shape) == (s,),
+             f"od_band_by_step has shape {tuple(w.od_band_by_step.shape)}, expected ({s},)")
+    if w.trip_duration_steps is not None:
+        want(w.trip_duration_steps.shape[-1] == n * n,
+             f"trip_duration_steps last axis is {w.trip_duration_steps.shape[-1]}, "
+             f"expected {n * n}")
+    if w.event_cells is not None and len(w.event_cells):
+        want(int(w.event_cells.max()) < n,
+             f"event_cells names cell {int(w.event_cells.max())}, outside 0..{n - 1}")
+
+    # Capture: the thresholds exist exactly when a share below 1 is asked for. Getting this
+    # pair wrong means serving every user while believing you serve a share of them.
+    q = w.capture_q
+    if q is not None and q < 1.0:
+        want(w.capture_thr is not None,
+             f"capture_q is {q} but capture_thr is missing: every user would be served")
+    elif w.capture_thr is not None:
+        want(False, f"capture_thr is set but capture_q is {q}: thresholds would be ignored")
+
+    if w.init is not None:
+        lens = {k: len(v) for k, v in w.init.items()}
+        want(len(set(lens.values())) <= 1,
+             f"init arrays have different lengths: {lens}")
+
+    if bad:
+        raise ValueError("inconsistent World:\n" + "\n".join(f"  - {m}" for m in bad))
+
+
 def build_world(city: CityConfig = CityConfig(), fleet: FleetConfig = FleetConfig(),
                 ops: OpsConfig = OpsConfig(), n_steps: int | None = None,
                 scenario_seed: int = 1, *, step_seconds: int = STEP_SECONDS,
@@ -273,6 +362,7 @@ def build_world(city: CityConfig = CityConfig(), fleet: FleetConfig = FleetConfi
     )
     check_walk_rings(city)
     world.init = initial_fleet(world, attract)
+    check_world(world)
     return world
 
 

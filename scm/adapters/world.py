@@ -4,6 +4,8 @@ from dataclasses import replace
 
 import numpy as np
 
+from fleettwin.world import check_world
+
 
 def _tensor(array):
     """FleetTwin is PyTorch-only: hand it the same values as CPU tensors."""
@@ -64,6 +66,7 @@ def _build_timed_world(source, city, fleet, ops, n_steps, scenario_seed,
     attract = tables.pop("attract")
     adapted = replace(world, **tables)
     adapted.init = initial_fleet(adapted, attract)
+    check_world(adapted)
     return adapted
 
 
@@ -123,4 +126,5 @@ def _build_legacy_world(city, fleet, ops, n_steps, scenario_seed, learned_path):
     if attract.sum() == 0:
         attract = lam[:, order].sum(axis=0)
     adapted.init = initial_fleet(adapted, _tensor(attract / attract.sum()))
+    check_world(adapted)
     return adapted
