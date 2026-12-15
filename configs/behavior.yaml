@@ -1,0 +1,27 @@
+# Example scenarios for `python -m scm.behavior scenario`. Each writes <name>.npz (world model
+# schema 3 + extra keys) that FleetTwin loads with --world-model. Each one moves a single lever
+# away from `base_giugno`. Without temp_max_c the seasonal norm of the month is used.
+# See docs/behavior.md.
+scenarios:
+  - name: base_giugno
+    month: 6
+  - name: pioggia_giugno
+    month: 6
+    rain: true
+    precip_mm: 8
+  - name: caldo_anomalo_giugno
+    month: 6
+    temp_max_c: 34
+  - name: novembre
+    month: 11
+  - name: agosto
+    month: 8
+  - name: festivo_giugno
+    month: 6
+    holiday: true
+  - name: senza_zone_bonus
+    month: 6
+    bonus: {}
+  - name: area_servizio_tutta_milano
+    month: 6
+    service_area: all

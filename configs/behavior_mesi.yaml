@@ -1,0 +1,33 @@
+# One base scenario per month, for `python -m scm.behavior days --base base_<mese>`.
+# A days file built on its own month's base gets that month's destinations, trip times, bonus zones
+# and fleet at midnight of the first day (`initial_vehicles`); the per-date demand (`lam_days`) is the
+# same as with any other base. `base_giugno` is the same spec as in configs/behavior.yaml.
+#
+#   python -m scm.behavior days --fitted .../formulas.pkl --world .../world_model.npz \
+#     --dates 2026-01-01:2026-01-31 --spec configs/behavior_mesi.yaml --base base_gennaio \
+#     --output .../days/gennaio.npz
+scenarios:
+  - name: base_gennaio
+    month: 1
+  - name: base_febbraio
+    month: 2
+  - name: base_marzo
+    month: 3
+  - name: base_aprile
+    month: 4
+  - name: base_maggio
+    month: 5
+  - name: base_giugno
+    month: 6
+  - name: base_luglio
+    month: 7
+  - name: base_agosto
+    month: 8
+  - name: base_settembre
+    month: 9
+  - name: base_ottobre
+    month: 10
+  - name: base_novembre
+    month: 11
+  - name: base_dicembre
+    month: 12

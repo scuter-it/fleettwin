@@ -30,6 +30,10 @@ Demand is Poisson per H3 cell and 15-minute step, with scenario-level demand lev
 
 ## City world model input
 
+The world model is built by city-mapper, the package `scm` that ships with this repository
+(`pip install -e '.[citymapper]'`, Python 3.11+): see [docs/citymapper/README.md](docs/citymapper/README.md).
+The engine does not import it (`tests/test_core_independent.py`).
+
 By default, `build_world` generates a synthetic disk-shaped city. FleetTwin can
 instead load a city world model (schema 3 or 4, a `.npz` file) exported by the
 Synthetic City Mapper (SCM), for example Milan built from OpenStreetMap:
