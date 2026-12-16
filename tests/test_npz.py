@@ -4,7 +4,7 @@ import math
 import pytest
 import torch
 
-from fleettwin.npz import parse_npy, npy_bytes, read_npz, write_npz
+from fleettwin.npz import parse_npy, npy_bytes, read_npz, read_npz_once, write_npz
 
 # savez_compressed(f8=[[0.1, -2.5, 1e300], [pi, 0.0, -0.0]], f4=float32 [1.5, 0.1, -3.25],
 # i8=-(2**40), i4=int32 [[1, -2], [3, 2**31 - 1]], b1=[True, False, True],
@@ -93,3 +93,22 @@ def test_header_layout_matches_the_npy_format():
 def test_bad_npy_is_rejected(raw, message):
     with pytest.raises(ValueError, match=message):
         parse_npy(raw)
+
+
+def test_read_once_reads_a_file_again_only_when_it_changes(tmp_path, monkeypatch):
+    import fleettwin.npz as npz
+    reads = []
+    real = npz.read_npz
+    monkeypatch.setattr(npz, "read_npz", lambda p: (reads.append(str(p)), real(p))[1])
+    path = tmp_path / "model.npz"
+    write_npz(path, a=torch.tensor([1, 2, 3]), name="x")
+    first, second = read_npz_once(path), read_npz_once(str(path))
+    assert len(reads) == 1 and first["a"] is second["a"] and second["name"] == "x"
+    assert first.keys() == read_npz(path).keys() and torch.equal(first["a"], read_npz(path)["a"])
+    first.pop("name")                                    # the caller's dict is its own
+    assert "name" in read_npz_once(path)
+    write_npz(path, a=torch.tensor([1, 2, 4]), name="x")   # same path, same size, other values
+    assert read_npz_once(path)["a"].tolist() == [1, 2, 4] and len(reads) == 2
+    other = tmp_path / "other.npz"
+    write_npz(other, a=torch.tensor([9]))
+    assert read_npz_once(other)["a"].tolist() == [9] and len(reads) == 3
