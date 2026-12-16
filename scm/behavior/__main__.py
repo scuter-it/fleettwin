@@ -130,6 +130,20 @@ def validate(args):
                      indent=2))
 
 
+def validate_terms(args):
+    from scm.behavior.validate import run_terms
+
+    t = load_tables(args.world, args.clean)
+    supply = build_supply(pd.read_csv(args.clean / "rides.csv", low_memory=False),
+                          pd.read_csv(args.clean / "tasks.csv"), t.index, len(t.cells),
+                          str(t.dates[0]), str(t.dates[-1]))
+    present, _ = supply.hourly(t.dates)
+    args.output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    report = run_terms(t, present, args.output, args.alpha, device=args.device, k=args.blocks)
+    print(json.dumps({k: report[k] for k in ("device", "alpha_cell", "hours", "rides_observed", "summary", "seconds")},
+                     indent=2))
+
+
 def scenario(args):
     fitted = Fitted.load(args.fitted)
     if args.family:
@@ -273,6 +287,15 @@ def main(argv=None):
     f.add_argument("--output", required=True, type=Path)
     f.add_argument("--alpha", type=float, help="ridge strength on cell features (default: from validation)")
     f.add_argument("--device", default=None, help="cuda or cpu (default: cuda when PyTorch sees a GPU)")
+    vt = sub.add_parser("validate-terms", help="what the strike terms of the demand formula add on days never "
+                                               "seen in fitting")
+    vt.add_argument("--world", required=True, type=Path)
+    vt.add_argument("--clean", required=True, type=Path)
+    vt.add_argument("--output", required=True, type=Path, help="report .json")
+    vt.add_argument("--alpha", type=float, required=True,
+                    help="ridge strength on cell features: the one of the fit (alpha_cell in fit_report.json)")
+    vt.add_argument("--blocks", type=int, default=6)
+    vt.add_argument("--device", default=None, help="cuda or cpu (default: cuda when PyTorch sees a GPU)")
     v = sub.add_parser("validate")
     v.add_argument("--world", required=True, type=Path)
     v.add_argument("--clean", required=True, type=Path)
@@ -338,8 +361,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.command == "days" and not (args.dates or args.family):
         ap.error("days needs --dates START:END or --family N")
-    {"fit": fit, "validate": validate, "scenario": scenario, "export": export, "days": days,
-     "giornate": giornate_cmd, "capture": capture_cmd}[args.command](args)
+    {"fit": fit, "validate": validate, "validate-terms": validate_terms, "scenario": scenario, "export": export,
+     "days": days, "giornate": giornate_cmd, "capture": capture_cmd}[args.command](args)
 
 
 main()

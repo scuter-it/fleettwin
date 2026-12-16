@@ -176,9 +176,7 @@ def poisson_deviance(y: np.ndarray, mu: np.ndarray) -> float:
 def refit_demand(base: DemandFormula, t: Tables, exposure: np.ndarray, rows=None, device=None) -> DemandFormula:
     """The demand formula of `base` (same features and strengths) fitted with exposure n**theta: its rate is
     the requests of one available vehicle, the unit FleetTwin's per-vehicle demand expects."""
-    return DemandFormula(cell_cols=list(base.cell_cols), use_interactions=base.use_interactions,
-                         alpha_cell=base.alpha_cell, alpha_time=base.alpha_time, alpha_inter=base.alpha_inter,
-                         device=device).fit(t, exposure, rows=rows)
+    return base.like(device=device).fit(t, exposure, rows=rows)
 
 
 # ------------------------------------------------------------------------------------------------ destinations

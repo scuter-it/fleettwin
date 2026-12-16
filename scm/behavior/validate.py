@@ -16,8 +16,20 @@ import numpy as np
 import pandas as pd
 
 from scm.behavior import device as dev
-from scm.behavior.data import Tables
-from scm.behavior.demand import DemandFormula, poisson_deviance, rows_of, urban_dna_columns
+from scm.behavior.data import Tables, strike_values
+from scm.behavior.demand import (DEFAULT_TERMS, DemandFormula, base_terms, poisson_deviance, rows_of, split_terms,
+                                 urban_dna_columns)
+
+# What `run_terms` compares: the full formula with each of these sets of strike terms. "default" is the set
+# every fit uses (DEFAULT_TERMS); the others are there to show what each piece adds and what was left out.
+TERM_SETS = {
+    "none": (),
+    "strike": ("strike",),
+    "strike_evening": ("strike", "strike_evening"),
+    "strike_evening_metro": ("strike", "strike_evening", "strike:stops_metro"),
+    "default": DEFAULT_TERMS,
+    "default_rest": (*DEFAULT_TERMS, "strike_rest"),
+}
 
 
 def service_cells(present: np.ndarray) -> np.ndarray:
@@ -117,6 +129,79 @@ def run(t: Tables, present: np.ndarray, out_path: Path, alphas=(1000, 3000, 1000
         summary[kind] = {metric: {m: round(float(np.mean([f[metric][m] for f in folds])), 4) for m in folds[0][metric]}
                          for metric in ("row_deviance_explained_vs_time_only", "cell_total_deviance_explained_vs_time_only",
                                         "cell_total_spearman", "daily_total_mae")}
+    report["summary"] = summary
+    report["seconds"] = round(time.time() - t0)
+    out_path.write_text(json.dumps(report, indent=2))
+    return report
+
+
+def run_terms(t: Tables, present: np.ndarray, out_path: Path, alpha: float, sets: dict | None = None,
+              device: str | None = None, k: int = 6) -> dict:
+    """What the strike terms add to the full demand formula on days never seen in fitting.
+
+    For each of `k` blocks of consecutive days the formula is fitted on the other blocks and scored on the
+    block: Poisson deviance of its cell-hours (lower is better), and observed against predicted rides in the
+    strike hours, in the cells with a metro stop and in the others. A set is worth having when its deviance is
+    lower than "none" in most blocks, not on average only. The multipliers come from a fit on every day."""
+    sets = dict(TERM_SETS if sets is None else sets)
+    sets = {"none": (), **{n: tuple(v) for n, v in sets.items() if n != "none"}}
+    have = {k_ for k_ in ("strike", "strike_evening", "strike_rest") if "strike_atm_hours" in t.daily.columns}
+    have |= {"rail"} if "strike_rail" in t.daily.columns else set()
+    skipped = sorted(n for n, v in sets.items() if set(base_terms(v)) - have
+                     or {f for _, f in split_terms(v)[1]} - set(t.z_names))
+    sets = {n: v for n, v in sets.items() if n not in skipped}
+    service = service_cells(present)
+    area = np.zeros(t.starts.shape, bool)
+    area[:, :, service] = True
+    allc = list(range(t.z.shape[1]))
+    kinds, metro = {}, None
+    if "strike" in have:
+        kinds["strike_hours"] = strike_values(t.daily, "strike") > 0
+        kinds["strike_evening_hours"] = strike_values(t.daily, "strike_evening") > 0
+        if "stops_metro" in t.feature_names:
+            metro = t.features_raw[:, list(t.feature_names).index("stops_metro")] > 0
+    report = {"alpha_cell": alpha, "device": str(dev.resolve(device)), "blocks": k, "skipped_sets": skipped,
+              "hours": {n: int(m.sum()) for n, m in kinds.items()}, "folds": {}}
+    t0 = time.time()
+    for name, test in time_folds(t, k):
+        d, h, c, y, e = rows_of(t, present, area & test)
+        where = {n: m[d, h] for n, m in kinds.items()}
+        if metro is not None:
+            where["strike_hours_metro_cells"] = where["strike_hours"] & metro[c]
+            where["strike_hours_other_cells"] = where["strike_hours"] & ~metro[c]
+        fold = {"held_out_rides": float(y.sum()), "row_deviance": {}, "daily_total_mae": {},
+                "rides": {n: {"observed": float(y[m].sum())} for n, m in where.items()}}
+        days = np.unique(d)
+        obs_day = np.bincount(d, y, len(t.dates))[days]
+        for set_name, terms in sets.items():
+            m = DemandFormula(cell_cols=allc, alpha_cell=alpha, device=device, time_terms=terms)
+            m.fit(t, present, rows=area & ~test)
+            mu = np.exp(m.log_rate(t))[d, h, c] * e
+            fold["row_deviance"][set_name] = poisson_deviance(y, mu)
+            fold["daily_total_mae"][set_name] = round(float(np.abs(np.bincount(d, mu, len(t.dates))[days] - obs_day).mean()), 3)
+            for n, mask in where.items():
+                fold["rides"][n][set_name] = round(float(mu[mask].sum()), 1)
+        report["folds"][name] = fold
+        out_path.write_text(json.dumps(report, indent=2))
+    folds = list(report["folds"].values())
+    base = np.array([f["row_deviance"]["none"] for f in folds])
+    summary = {}
+    for set_name, terms in sets.items():
+        dv = np.array([f["row_deviance"][set_name] for f in folds])
+        full = DemandFormula(cell_cols=allc, alpha_cell=alpha, device=device, time_terms=terms).fit(t, present)
+        plain, pairs = split_terms(terms)
+        mult = {n: round(float(np.exp(v)), 3) for n, v in zip(full.time_names, full.beta_t) if n in plain}
+        mult |= {f"{a}:{b} (per sd of the feature)": round(float(np.exp(v)), 3)
+                 for (a, b), v in zip(pairs, full.delta if full.delta is not None else [])}
+        summary[set_name] = {
+            "terms": list(terms), "held_out_deviance": round(float(dv.sum()), 1),
+            "change_pct_vs_none": round(float(100 * (dv.sum() / base.sum() - 1)), 3),
+            "blocks_better_than_none": int((dv < base).sum()),
+            "change_pct_by_block": [round(float(x), 3) for x in 100 * (dv / base - 1)],
+            "daily_total_mae": round(float(np.mean([f["daily_total_mae"][set_name] for f in folds])), 3),
+            "multipliers_all_days": mult,
+            "rides_predicted": {n: round(sum(f["rides"][n][set_name] for f in folds), 1) for n in folds[0]["rides"]}}
+    report["rides_observed"] = {n: sum(f["rides"][n]["observed"] for f in folds) for n in folds[0]["rides"]}
     report["summary"] = summary
     report["seconds"] = round(time.time() - t0)
     out_path.write_text(json.dumps(report, indent=2))

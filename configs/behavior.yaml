@@ -19,6 +19,9 @@ scenarios:
   - name: festivo_giugno
     month: 6
     holiday: true
+  - name: sciopero_giugno      # local transport on strike in its usual hours; needs a model fitted with the strikes
+    month: 6
+    strike: true
   - name: senza_zone_bonus
     month: 6
     bonus: {}
