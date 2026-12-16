@@ -125,7 +125,8 @@ def is_holiday(date: pd.Timestamp) -> bool:
 
 
 def day_spec(fit: Fitted, spec: dict, data: str) -> dict:
-    """The weather and holiday of one date: the spec's values, else the observed calendar, else the defaults."""
+    """The weather, holiday and strike of one date: the spec's values, else the observed calendar, else the
+    defaults (no strike)."""
     date = pd.Timestamp(data)
     observed = calendar_days(fit, data, data)
     d = dict(observed[0]) if observed else {"date": date.strftime("%Y-%m-%d"), "holiday": is_holiday(date)}
@@ -140,6 +141,9 @@ def day_spec(fit: Fitted, spec: dict, data: str) -> dict:
             d["precip_mm"] = float(precip)
     if spec.get("temp_max_c") is not None:
         d["temp_max_c"] = float(spec["temp_max_c"])
+    for key in ("strike", "rail_strike"):
+        if spec.get(key) is not None:
+            d[key] = spec[key]
     return d
 
 

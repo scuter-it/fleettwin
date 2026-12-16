@@ -26,6 +26,8 @@ Scenario spec (YAML), every key optional:
   precip_mm: 5.0
   temp_max_c: 12
   holiday: false
+  strike: true             # local transport on strike: true = its usual hours, or "HH:MM-HH:MM;HH:MM-HH:MM"
+  rail_strike: true        # a passenger rail strike (both keys need a model fitted with the strike terms)
   demand_scale: 1.0        # extra multiplier on latent demand (e.g. events, marketing)
   service_area: observed   # observed | all | list of cell indices
   bonus: observed_last     # observed_last | none | {cell_index: pct}
@@ -51,8 +53,8 @@ import numpy as np
 import pandas as pd
 from scipy.special import logsumexp
 
-from scm.behavior.data import Tables, band_of_hour
-from scm.behavior.demand import DemandFormula
+from scm.behavior.data import Tables, band_of_hour, strike_hours
+from scm.behavior.demand import DemandFormula, base_terms
 from scm.behavior.destinations import N_BANDS, DestinationFormula
 from scm.behavior.trips import EnergyFormula, IncidentFormula, TripFormula
 
@@ -101,7 +103,8 @@ class Fitted:
 # Columns of the observed calendar kept by export_formulas: date, weather, holidays (public facts) and the
 # derived day columns. Ride counts, revenue, fleet and task figures are dropped.
 CALENDAR_COLUMNS = ["date", "weekday", "holiday", "milan_patron_day", "temp_min_c", "temp_max_c", "precip_mm",
-                    "wind_max_kmh", "weather_code", "weather_source", "day_type", "dow", "month", "is_holiday", "doy"]
+                    "wind_max_kmh", "weather_code", "weather_source", "day_type", "dow", "month", "is_holiday", "doy",
+                    "strike_atm_hours", "strike_rail"]
 
 
 def export_formulas(fit: Fitted, supply: dict | None = None, observed_geography: float | None = None,
@@ -152,9 +155,7 @@ def export_formulas(fit: Fitted, supply: dict | None = None, observed_geography:
         if supply is None or not t.starts.size:
             raise ValueError("cell_effect needs fitted.pkl with its ride starts and supply.npz")
         d = fit.demand
-        out.demand = DemandFormula(cell_cols=list(d.cell_cols), use_interactions=d.use_interactions,
-                                   alpha_cell=d.alpha_cell, alpha_time=d.alpha_time, alpha_inter=d.alpha_inter,
-                                   alpha_u=float(cell_effect), device=device).fit(t, supply["present"])
+        out.demand = d.like(alpha_u=float(cell_effect), device=device).fit(t, supply["present"])
     if observed_geography is not None:
         if not 0.0 <= observed_geography <= 1.0:
             raise ValueError("observed_geography must be between 0 and 1")
@@ -170,9 +171,7 @@ def fit_observed_demand(fit: Fitted, present: np.ndarray, device: str | None = N
     """The demand formula of `fit` (same features, same strengths) fitted on every cell-hour with exposure 1:
     where rides were seen, whether or not vehicles were there."""
     d = fit.demand
-    return DemandFormula(cell_cols=list(d.cell_cols), use_interactions=d.use_interactions, alpha_cell=d.alpha_cell,
-                         alpha_time=d.alpha_time, alpha_inter=d.alpha_inter,
-                         device=device).fit(fit.tables, present, use_exposure=False)
+    return d.like(device=device).fit(fit.tables, present, use_exposure=False)
 
 
 def hourly_demand(fit: Fitted, t: Tables, frame: pd.DataFrame, z: np.ndarray, service: np.ndarray,
@@ -253,6 +252,26 @@ def close_world_cells(world: dict, closed: np.ndarray) -> dict:
     return {"in_centre": in_centre, "event_cells": events}
 
 
+def strike_columns(spec: dict) -> dict:
+    """The strike of a day spec, as the calendar columns the demand formula reads. Keys of the spec, next to
+    rain and holiday:
+      strike: true | "HH:MM-HH:MM;HH:MM-HH:MM" | false   local transport on strike (true = ATM's usual hours,
+                                                         08:45-15:00 and from 18:00)
+      rail_strike: true                                  a passenger rail strike"""
+    return {"strike_atm_hours": strike_hours(spec.get("strike")), "strike_rail": int(bool(spec.get("rail_strike")))}
+
+
+def check_levers(fit: "Fitted", specs: list[dict]) -> None:
+    """A spec that asks for a strike this model's demand formula has no term for is refused: the key would do
+    nothing, without a word (a model fitted before the strikes)."""
+    terms = set(base_terms(getattr(fit.demand, "time_terms", None)))
+    for s in specs:
+        if s.get("strike") and not terms & {"strike", "strike_evening", "strike_rest"}:
+            raise ValueError("the spec asks for a strike: this model was fitted without the strike terms")
+        if s.get("rail_strike") and "rail" not in terms:
+            raise ValueError("the spec asks for a rail strike: this model has no rail strike term")
+
+
 def scenario_day(spec: dict, dow: int, day_type: int) -> pd.DataFrame:
     month = int(spec.get("month", 6))
     rain = bool(spec.get("rain", False))
@@ -266,6 +285,7 @@ def scenario_day(spec: dict, dow: int, day_type: int) -> pd.DataFrame:
     return pd.DataFrame({
         "day_type": [day_type], "dow": [dow], "month": [month],
         "doy": [doy], "precip_mm": [precip], "temp_max_c": [temp], "is_holiday": [holiday],
+        **{k: [v] for k, v in strike_columns(spec).items()},
     })
 
 
@@ -300,6 +320,7 @@ def initial_vehicles(vehicles: np.ndarray, dates: np.ndarray, month: int, hour: 
 def build_scenario(fit: Fitted, world_path: Path, spec: dict,
                    supply: dict | None = None) -> tuple[dict, dict]:
     t = fit.tables
+    check_levers(fit, [spec])
     # The default temperature of a scenario day is the seasonal norm: use the fitted one, not the
     # module default, also for the first scenario built in a fresh process.
     from scm.behavior import demand as demand_module
@@ -428,10 +449,14 @@ def _start(fit: Fitted, supply: dict | None, month: int) -> np.ndarray | None:
 
 
 def calendar_days(fit: Fitted, start: str, end: str) -> list[dict]:
-    """Day specs for the observed calendar days from start to end (inclusive): real date, weather, holiday."""
+    """Day specs for the observed calendar days from start to end (inclusive): real date, weather, holiday
+    and, for a model with the strike terms, the strike of that day."""
     d = fit.tables.daily
     date = pd.to_datetime(d.date)
     sel = d[(date >= pd.Timestamp(start)) & (date <= pd.Timestamp(end))]
+    terms = set(base_terms(getattr(fit.demand, "time_terms", None)))
+    with_strike = bool(terms & {"strike", "strike_evening", "strike_rest"}) and "strike_atm_hours" in d.columns
+    with_rail = "rail" in terms and "strike_rail" in d.columns
     specs = []
     for r in sel.itertuples():
         spec = {"date": str(r.date)[:10], "holiday": bool(r.is_holiday)}
@@ -439,6 +464,10 @@ def calendar_days(fit: Fitted, start: str, end: str) -> list[dict]:
             spec |= {"precip_mm": float(r.precip_mm), "rain": bool(r.precip_mm >= 1)}
         if pd.notna(r.temp_max_c):
             spec["temp_max_c"] = float(r.temp_max_c)
+        if with_strike and strike_hours(r.strike_atm_hours):
+            spec["strike"] = strike_hours(r.strike_atm_hours)
+        if with_rail and r.strike_rail > 0:
+            spec["rail_strike"] = True
         specs.append(spec)
     return specs
 
@@ -456,7 +485,8 @@ def day_frame(specs: list[dict], seasonal_norm_coef: np.ndarray) -> pd.DataFrame
         norm = seasonal_norm_coef[0] + seasonal_norm_coef[1] * np.cos(w) + seasonal_norm_coef[2] * np.sin(w)
         rows.append({"day_type": int(dt.day_of_week >= 5 or holiday), "dow": dt.day_of_week, "month": dt.month,
                      "doy": dt.day_of_year, "precip_mm": float(spec.get("precip_mm", 5.0 if rain else 0.0)),
-                     "temp_max_c": float(spec.get("temp_max_c", norm)), "is_holiday": holiday})
+                     "temp_max_c": float(spec.get("temp_max_c", norm)), "is_holiday": holiday,
+                     **strike_columns(spec)})
     return pd.DataFrame(rows)
 
 
@@ -470,6 +500,7 @@ def build_days(fit: Fitted, world_path: Path, spec: dict, days: list[dict],
     """
     if not days:
         raise ValueError("No days to build")
+    check_levers(fit, days)
     out, summary = build_scenario(fit, world_path, spec, supply)
     t = fit.tables
     target = Path(spec["world"]) if spec.get("world") else world_path

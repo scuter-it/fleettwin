@@ -11,6 +11,12 @@ hour in the cell, whether or not a vehicle is there.
 The design is kept structured (cell part, day-hour part, function x band interactions) so that the
 gradient is a handful of grouped sums: no dense row-by-feature matrix is built.
 
+A transport strike is in the day-hour part like rain and holidays, whenever the calendar has the strike hours
+(`scm.behavior.data`): DEFAULT_TERMS, the set that holds on days never seen in fitting (`validate-terms`).
+"strike:stops_metro" is the strike of the hour times a cell feature: where its rides fall. "rail" is a day
+with a rail strike and local transport running. Nobody has to ask for the terms; a calendar from before the
+strikes gives the formula of before, to the last digit.
+
 The fit runs in PyTorch (float64) on the GPU when there is one (`scm.behavior.device`). The
 loss and gradient are computed on the full day-hour x cell grid, with zero exposure and zero
 starts outside the observation rows, so the grouped sums become plain row and column sums and a
@@ -30,7 +36,9 @@ from scipy.optimize import minimize
 from sklearn.preprocessing import SplineTransformer
 
 from scm.behavior import device as dev
-from scm.behavior.data import Tables, band_of_hour, function_columns
+from scm.behavior.data import Tables, band_of_hour, function_columns, strike_values
+
+DEFAULT_TERMS = ("strike", "strike_evening", "strike:stops_metro", "rail")
 from scm.profiler.osm import FEATURES
 
 N_BANDS = 8
@@ -55,8 +63,37 @@ def fit_seasonal_norm(daily: pd.DataFrame) -> np.ndarray:
     return coef
 
 
-def time_design(daily: pd.DataFrame, spline: SplineTransformer | None = None):
-    """Day-hour design [D*24, P]: hour x day-type, weekday, annual Fourier, rain, temperature, holiday."""
+def split_terms(terms) -> tuple[tuple, list]:
+    """(terms by hour, [(term, cell feature)]): "strike:stops_metro" is the strike term times a cell feature."""
+    terms = tuple(terms or ())
+    return tuple(k for k in terms if ":" not in k), [tuple(k.split(":", 1)) for k in terms if ":" in k]
+
+
+def base_terms(terms) -> tuple:
+    """The terms by hour that `terms` need, each once: those named alone and those inside a pair."""
+    return tuple(dict.fromkeys(k.split(":", 1)[0] for k in terms or ()))
+
+
+def default_terms(t: Tables) -> tuple:
+    """The strike terms these tables allow: none when the calendar has no strike hours, a term times a cell
+    feature only when the world model has that feature, the rail term only when the calendar says the days."""
+    if "strike_atm_hours" not in t.daily.columns:
+        return ()
+    return tuple(k for k in DEFAULT_TERMS
+                 if (":" not in k or k.split(":", 1)[1] in t.z_names)
+                 and (k != "rail" or "strike_rail" in t.daily.columns))
+
+
+def pair_design(daily: pd.DataFrame, z: np.ndarray, z_names: list, pairs: list):
+    """For each (term, feature) pair: the term by hour [D*24, K] and the cell feature [C, K]."""
+    S = np.stack([strike_values(daily, term).reshape(-1) for term, _ in pairs], axis=1)
+    M = np.stack([z[:, z_names.index(feature)] for _, feature in pairs], axis=1)
+    return S, M
+
+
+def time_design(daily: pd.DataFrame, spline: SplineTransformer | None = None, terms=()):
+    """Day-hour design [D*24, P]: hour x day-type, weekday, annual Fourier, rain, temperature, holiday, then
+    one column per strike term in `terms`."""
     D = len(daily)
     hours = np.tile(np.arange(24), D)
     dtype = np.repeat(daily.day_type.to_numpy(), 24)
@@ -84,6 +121,9 @@ def time_design(daily: pd.DataFrame, spline: SplineTransformer | None = None):
     names.append("temp_anomaly_per_5C")
     cols.append(np.repeat(daily.is_holiday.to_numpy().astype(float), 24)[:, None])
     names.append("holiday")
+    for term in terms:
+        cols.append(strike_values(daily, term).reshape(-1, 1))
+        names.append(term)
     return np.hstack(cols), names, spline, band_of_hour(hours, dtype)
 
 
@@ -103,18 +143,34 @@ class DemandFormula:
     device: str | None = None       # "cuda", "cpu" or None/"auto" (CUDA when available)
     alpha_u: float | None = None    # ridge on a per-cell intercept u_c (M1); None = no cell effect
     u: np.ndarray = None            # [C] cell effect; 0 where the cell has no observation rows
+    time_terms: tuple | None = None  # strike terms of the day-hour part. None before fitting = those the
+                                    # tables allow (default_terms); after fitting, the ones fitted. A formula
+                                    # pickled before the strikes reads None: it has none
+    delta: np.ndarray = None        # [K] coefficients of the "term:feature" pairs, in the order of time_terms
 
     # --------------------------------------------------------------------------- fitting
     def fit(self, t: Tables, present: np.ndarray, rows: np.ndarray | None = None, use_exposure: bool = True):
         t0 = time.perf_counter()
         where = dev.resolve(self.device)
         self.seasonal_norm = fit_seasonal_norm(t.daily).copy()
-        T_np, self.time_names, self.spline, band = time_design(t.daily)
+        self.time_terms = default_terms(t) if self.time_terms is None else tuple(self.time_terms)
+        plain, pairs = split_terms(self.time_terms)
+        missing = [k for k in base_terms(self.time_terms)
+                   if ("strike_rail" if k == "rail" else "strike_atm_hours") not in t.daily.columns]
+        if missing:
+            raise ValueError(f"terms {missing}: the calendar has no strike columns (ScuterData daily.csv)")
+        unknown = [f for _, f in pairs if f not in t.z_names]
+        if unknown:
+            raise ValueError(f"cell features {unknown} are not in the world model")
+        T_np, self.time_names, self.spline, band = time_design(t.daily, terms=plain)
         Zc_np = t.z[:, self.cell_cols]
         Zf_np = t.z[:, function_columns(t)] if self.use_interactions else np.zeros((len(t.cells), 0))
         Y_np, E_np = grid_of(t, present, rows, use_exposure)
         nC, nT, nF = Zc_np.shape[1], T_np.shape[1], Zf_np.shape[1]
         nU = len(t.cells) if self.alpha_u is not None else 0
+        nK = len(pairs)
+        if nK:
+            S, M = (dev.tensor(a, where) for a in pair_design(t.daily, t.z, t.z_names, pairs))
 
         Zc, T, Zf = (dev.tensor(a, where) for a in (Zc_np, T_np, Zf_np))
         Y, E = dev.tensor(Y_np, where), dev.tensor(E_np, where)
@@ -125,16 +181,18 @@ class DemandFormula:
 
         def unpack(x):
             k = nC + nT + nF * N_BANDS
-            return x[:nC], x[nC:nC + nT], x[nC + nT:k].reshape(nF, N_BANDS), x[k:k + nU]
+            return x[:nC], x[nC:nC + nT], x[nC + nT:k].reshape(nF, N_BANDS), x[k:k + nU], x[k + nU:k + nU + nK]
 
         def objective(x_np):
             x = dev.tensor(x_np, where)
-            bc, bt, g, u = unpack(x)
+            bc, bt, g, u, dl = unpack(x)
             eta = (T @ bt)[:, None] + (Zc @ bc)[None, :]                       # [DH, C]
             if nF:
                 eta = eta + (Zf @ g)[:, band_t].T
             if nU:
                 eta = eta + u[None, :]
+            if nK:
+                eta = eta + (S * dl) @ M.T                                      # strike of the hour x cell feature
             mu = E * torch.exp(torch.clamp(eta, -30, 20))
             r = mu - Y
             loss = (mu - Y * torch.log(torch.clamp_min(mu, 1e-300))).sum()
@@ -146,15 +204,19 @@ class DemandFormula:
             if nU:
                 loss = loss + 0.5 * self.alpha_u * u @ u
                 parts.append(r.sum(dim=0) + self.alpha_u * u)
+            if nK:
+                loss = loss + 0.5 * a_time * dl @ dl
+                parts.append(((S.T @ r) * M.T).sum(dim=1) + a_time * dl)
             grad = torch.cat(parts)
             return float(loss), grad.cpu().numpy()
 
-        x0 = np.zeros(nC + nT + nF * N_BANDS + nU)
+        x0 = np.zeros(nC + nT + nF * N_BANDS + nU + nK)
         x0[nC:nC + 48] = np.log(max(Y_np.sum(), 1) / max(E_np.sum(), 1e-9))
         res = minimize(objective, x0, jac=True, method="L-BFGS-B", options={"maxiter": 3000})
-        self.beta_c, self.beta_t, self.gamma, u = (np.asarray(p) for p in unpack(res.x))
+        self.beta_c, self.beta_t, self.gamma, u, dl = (np.asarray(p) for p in unpack(res.x))
         self.u = u if nU else None
-        self.info = {"converged": bool(res.success), "iterations": int(res.nit),
+        self.delta = dl if nK else None
+        self.info = {"converged": bool(res.success), "iterations": int(res.nit), "time_terms": list(self.time_terms),
                      "rows": int((E_np > 0).sum()), "rides": float(Y_np.sum()), "loss": float(res.fun),
                      "device": str(where), "seconds": round(time.perf_counter() - t0, 2)}
         return self
@@ -166,15 +228,27 @@ class DemandFormula:
         daily = t.daily if daily is None else daily
         z = t.z if z is None else z
         SEASONAL_NORM[:] = self.seasonal_norm
-        T, _, _, band = time_design(daily, self.spline)
+        plain, pairs = split_terms(self.time_terms)
+        T, _, _, band = time_design(daily, self.spline, plain)
         D = len(daily)
         eta = (T @ self.beta_t)[:, None] + (z[:, self.cell_cols] @ self.beta_c)[None, :]
         if self.use_interactions:
             Zf = z[:, function_columns(t)]
             eta = eta + (Zf @ self.gamma)[:, band].T
+        if pairs:
+            S, M = pair_design(daily, z, t.z_names, pairs)
+            eta = eta + (S * self.delta) @ M.T
         if getattr(self, "u", None) is not None and z.shape == t.z.shape and np.array_equal(z, t.z):
             eta = eta + self.u[None, :]          # the cell effect belongs to these cells: not for transfers
         return eta.reshape(D, 24, z.shape[0])
+
+    def like(self, **changes) -> "DemandFormula":
+        """An unfitted formula with the features, strengths and strike terms of this fitted one, and `changes`
+        on top."""
+        base = {"cell_cols": list(self.cell_cols), "use_interactions": self.use_interactions,
+                "alpha_cell": self.alpha_cell, "alpha_time": self.alpha_time, "alpha_inter": self.alpha_inter,
+                "time_terms": tuple(self.time_terms or ())}
+        return DemandFormula(**(base | changes))
 
     def coefficients(self, t: Tables) -> pd.DataFrame:
         rows = [("cell", t.z_names[i], v) for i, v in zip(self.cell_cols, self.beta_c)]
@@ -183,6 +257,8 @@ class DemandFormula:
             fn = [t.z_names[i] for i in function_columns(t)]
             rows += [("function_x_band", f"{fn[i]}@band{bb}", self.gamma[i, bb])
                      for i in range(len(fn)) for bb in range(N_BANDS)]
+        rows += [("hour_term_x_cell", f"{term}:{feature}", v)
+                 for (term, feature), v in zip(split_terms(self.time_terms)[1], self.delta if self.delta is not None else [])]
         out = pd.DataFrame(rows, columns=["block", "term", "coef"])
         out["effect_pct_per_sd"] = 100 * (np.exp(out.coef) - 1)
         return out
