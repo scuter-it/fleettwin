@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import ctypes
+import os
 import struct
 import sys
 import zipfile
@@ -117,6 +118,27 @@ def read_npz(path) -> dict:
             name = member[:-4] if member.endswith(".npy") else member
             out[name] = parse_npy(zf.read(member), name)
     return out
+
+
+_LAST_READ: tuple | None = None   # (path, fingerprint, arrays) of the last file read_npz_once read
+
+
+def read_npz_once(path) -> dict:
+    """read_npz, without reading again the file it read last.
+
+    Simulating a month builds one World per day from the same world model file, and reading
+    the file is most of what building a World costs. The file is recognised by its path and
+    by the checksum the zip archive stores for each array, so a file rewritten in place is
+    read again. Only the last file is kept. The arrays are shared between calls: treat them
+    as read-only.
+    """
+    global _LAST_READ
+    path = os.fspath(path)
+    with zipfile.ZipFile(path) as zf:
+        fingerprint = tuple((i.filename, i.CRC, i.file_size) for i in zf.infolist())
+    if _LAST_READ is None or _LAST_READ[:2] != (path, fingerprint):
+        _LAST_READ = (path, fingerprint, read_npz(path))
+    return dict(_LAST_READ[2])
 
 
 def _encode(value):

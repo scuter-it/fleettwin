@@ -35,7 +35,7 @@ import h3
 import torch
 
 from .config import CityConfig, FleetConfig, OpsConfig
-from .npz import read_npz
+from .npz import read_npz_once
 from .world import (OD_SCALE, World, check_world, _poisson_thresholds, fault_thresholds, initial_fleet, shift_tables, check_walk_rings,
                     neighbour_table, keep_thresholds, capture_thresholds)
 
@@ -268,7 +268,7 @@ def load_world_model(path, fleet: FleetConfig = FleetConfig(), ops: OpsConfig = 
     `first_day` on, skipping the days of the other kind: asking for twenty
     days from a Monday gives the next twenty weekdays, not four weeks.
     """
-    src = read_npz(path)
+    src = read_npz_once(path)   # a month builds one World per day from the same file
     schema = int(src.get("schema_version", -1))
     if schema not in SCHEMA_VERSIONS:
         raise ValueError("Unsupported world model schema; expected 3 or 4")
