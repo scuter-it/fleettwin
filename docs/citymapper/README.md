@@ -161,6 +161,28 @@ scenario. A file covering a whole year with one base therefore starts every mont
 base's month. `configs/behavior_mesi.yaml` has one base per month (`base_gennaio` … `base_dicembre`):
 build one file per month with its own base to start each month from that month's fleet.
 
+## Transport strikes
+
+A strike of local transport is a fact of the day, like rain and holidays. When the daily calendar of the
+clean data has the columns `strike_atm_hours` (the hours on strike, written `"08:45-15:00;18:00-24:00"`) and
+`strike_rail` (1 on a day with a rail strike), the demand formula takes four terms by itself:
+
+| Term | What it is |
+| --- | --- |
+| `strike` | share of the hour in which local transport was on strike |
+| `strike_evening` | the same share from 18:00: what the evening band adds |
+| `strike:stops_metro` | the strike of the hour times the metro feature of the cell: where the rides fall |
+| `rail` | a day with a rail strike and local transport running |
+
+A calendar without those columns gives the formula of before, and a model fitted before the strikes reads
+as before. `python -m scm.behavior validate-terms` shows what each term adds on days never seen in fitting;
+a term stays in the default set only if it lowers the held-out deviance in most time blocks.
+
+In the files nothing changes: the strike is inside the demand. `days` gives every real date its own strike.
+A scenario or day spec can ask for one with `strike: true` (the usual hours), `strike: "HH:MM-HH:MM;..."`,
+`strike: false`, or `rail_strike: true` (`configs/behavior.yaml` has the example `sciopero_giugno`). A model
+fitted without the terms refuses the keys instead of ignoring them.
+
 ## Repository layout
 
 - `configs/` defines versioned configuration.
