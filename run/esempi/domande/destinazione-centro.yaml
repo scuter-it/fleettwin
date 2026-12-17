@@ -1,0 +1,8 @@
+caso: destinazione-centro
+famiglia: destinazione
+base: ../scheda_mese_demo.yaml
+domanda: Prova a riportare in centro i veicoli fermi, invece di portarli nelle zone bonus.
+mosse_attese:
+- mossa: destinazione_spostamento
+  valore: centro
+partizione: treno

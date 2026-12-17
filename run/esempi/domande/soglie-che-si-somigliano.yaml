@@ -1,0 +1,8 @@
+caso: soglie-che-si-somigliano
+famiglia: soglie-vicine
+base: ../scheda_mese_demo.yaml
+domanda: Troppi veicoli spariscono dal noleggio a fine giornata. Lasciamoli prendibili fino al 5 per cento di carica, il cambio batteria resti com'è.
+mosse_attese:
+- mossa: soglia_noleggio_permille
+  valore: 50
+partizione: treno

@@ -1,0 +1,206 @@
+# RIFERIMENTI SEGNAPOSTO — nessuno di questi numeri e' vero.
+#
+# Generato da `python -m ftrun.segnaposto`: stesse chiavi di `riferimenti/milano.yaml`,
+# valori inventati. Il file vero porta dato di business e non esce dal portatile.
+#
+# Serve a far girare il Valutatore, il Layout e la Ricerca layout senza il file vero — su
+# numeri che non vogliono dire niente, ed e' giusto cosi'. Per usare quello vero:
+#   FTRUN_RIFERIMENTI=riferimenti/milano.yaml python -m ftrun.valutatore_mese <mese>
+modello_citta_congelato:
+  versione: SEGNAPOSTO
+  cattura_utenti_q: 1.0
+  consumo_permille_km: 10.0
+  tetto_spostamenti_per_turno: 1
+  destinazione_spostamenti: zone_bonus
+  giorni_lavorati:
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  PERCHE' QUESTA (misure del 10/12, giugno, un seme, 30 giorni, CPU):
+  - SEGNAPOSTO
+  - SEGNAPOSTO
+  - SEGNAPOSTO
+  - SEGNAPOSTO
+  CRITERIO_DI_SCELTA_DELLE_NOTTI: service
+  limite_la_flotta_si_concentra:
+    cosa_succede: SEGNAPOSTO
+    perche: SEGNAPOSTO
+    cosa_NON_lo_risolve: SEGNAPOSTO
+    cosa_lo_attenua: SEGNAPOSTO
+    cosa_lo_risolverebbe: SEGNAPOSTO
+    perche_non_invalida_la_demo: SEGNAPOSTO
+formato: 1
+citta: CITTA SEGNAPOSTO
+quota_servita_reale:
+- month: 1
+  turno:
+  - 1
+  - 1
+  valore:
+  - 1.0
+  - 1.0
+  fonte: SEGNAPOSTO
+  taratura:
+    giorni_di_fila: 1
+    rumore_fleettwin: true
+    batterie_furgone: 1
+    domanda_per_veicolo: false
+    cattura_utenti: 1.0
+tolleranza_quota_servita: 0.5
+corse_reali_al_giorno:
+  1: 1.0
+  2: 1.0
+  3: 1.0
+  4: 1.0
+  5: 1.0
+  6: 1.0
+  7: 1.0
+  8: 1.0
+  9: 1.0
+  10: 1.0
+  11: 1.0
+  12: 1.0
+tolleranza_corse_al_giorno: 0.5
+osservato:
+  veicoli:
+  - 1
+  - 1
+  mesi:
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  area_servizio: observed
+  demand_scale:
+  - 1.0
+  - 1.0
+  turni:
+  - - 1
+    - 1
+  - - 1
+    - 1
+lavoro:
+  interventi_al_giorno_reali:
+  - 1
+  - 1
+  fattore_massimo: 1.0
+  km_furgone_al_giorno_massimo: 1
+ipotesi_non_calibrate:
+- SEGNAPOSTO
+- SEGNAPOSTO
+- SEGNAPOSTO
+- SEGNAPOSTO
+- SEGNAPOSTO
+- SEGNAPOSTO
+verdetto:
+  giornate_minime: 1
+  quota_giornate_migliori: 0.5
+  rilanci_massimi: 1
+piu_semi:
+  errori_standard: 1.0
+  quota_allarme: 0.5
+  mesi_minimi: 1
+mese:
+  centro_latlng:
+  - 45.0
+  - 45.0
+  esagoni_occupati_quota_blocco: 0.5
+  km_dal_centro_quota_blocco: 0.5
+  esagoni_occupati_quota_minima: 0.5
+  km_dal_centro_quota_minima: 0.5
+  veicoli_sotto_soglia_noleggio_massimi: 1
+dispersione_reale:
+  esagoni_occupati_per_veicolo: 1.0
+  km_dal_centro_media_per_mese:
+    4: 1.0
+    5: 1.0
+    6: 1.0
+    7: 1.0
+    8: 1.0
+    9: 1.0
+    10: 1.0
+    11: 1.0
+  esagoni_ultima_su_prima_settimana_per_mese:
+    4: 1.0
+    5: 1.0
+    6: 1.0
+    7: 1.0
+    8: 1.0
+    9: 1.0
+    10: 1.0
+    11: 1.0
+  giugno:
+    esagoni_prima_settimana: 1.0
+    esagoni_ultima_settimana: 1.0
+    km_prima_settimana: 1.0
+    km_ultima_settimana: 1.0
+  area_di_servizio: SEGNAPOSTO
+operatore_reale:
+  fonte: SEGNAPOSTO
+  token_minuti: 1
+  swap_token: 1
+  relocation_token: 1
+  furgone_veicoli_a_bordo: 1
+  furgone_batterie_a_bordo: 1
+  tragitto_compreso_nei_token: true
+  task_per_turno: 1
+  spostamento_dopo_giorni_fermo: 1
+  spostamenti_per_turno: SEGNAPOSTO
+  spostamento_verso: SEGNAPOSTO
+  capacita_turno_token: 1
+  token_preparazione_per_turno: 1
+  task_per_turno_utili: 1
+  token_assegnati_per_turno: 1
+  sla_task_ordinarie: 1.0
+  spostamenti_a_coppie: true
+  spostamenti_minimi_per_turno: 1
+  soglia_batteria_critica: 1.0
+  soglia_batteria_urgente: 1.0
+  priorita_per_vicinanza: true
+  task_non_simulati: SEGNAPOSTO
+  tempi_vincolanti: SEGNAPOSTO
+  ore_mese_operatore: 1
+  spostamenti_al_giorno:
+    media: 1.0
+    deviazione_standard: 1.0
+    giorni_a_zero: 1
+    massimo: 1
+    giorni: 1
+  cambi_batteria_al_giorno:
+    media: 1.0
+    deviazione_standard: 1.0
+    massimo: 1
+  giorni_lavorati_settimana:
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  per_giorno_lavorato:
+    spostamenti: 1.0
+    cambi_batteria: 1.0
+    spostamenti_nel_mese: 1
+    cambi_batteria_nel_mese: 1
+consumo_batteria:
+  valore_di_targa_permille_km: 10.0
+  fonte_targa: SEGNAPOSTO
+  km_fra_due_cambi_mediana: 1.0
+  volt_prima_del_cambio: 1.0
+  volt_dopo_il_cambio: 1.0
+  misurato_permille_km: 10.0
+  nota: SEGNAPOSTO
+  da_fare: SEGNAPOSTO
+cliente:
+  cammina_al_massimo_m: 1
+  probabilita_a_piedi: 0.5
+  probabilita_a_piedi_600m: 0.5

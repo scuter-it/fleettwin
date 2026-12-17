@@ -1,0 +1,8 @@
+caso: giorni-sabato
+famiglia: giorni
+base: ../scheda_mese_demo.yaml
+domanda: Adesso l'operatore esce anche il sabato, non solo dal lunedì al venerdì.
+mosse_attese:
+- mossa: giorni_lavorati
+  valore: sei_giorni
+partizione: pareto

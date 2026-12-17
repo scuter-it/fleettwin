@@ -1,0 +1,10 @@
+caso: flotta-e-turno
+famiglia: combinata
+base: ../scheda_mese_demo.yaml
+domanda: 'Mettiamo insieme le due cose: 90 veicoli e il turno nuovo 17-23.'
+mosse_attese:
+- mossa: veicoli
+  valore: 90
+- mossa: turno
+  valore: 17-23
+partizione: treno

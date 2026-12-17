@@ -1,0 +1,10 @@
+caso: agosto-una-settimana
+famiglia: mese-corto
+base: ../scheda_mese_demo.yaml
+domanda: 'Rigioca agosto, ma solo la prima settimana: non mi serve il mese intero.'
+mosse_attese:
+- mossa: mese_simulato
+  valore: agosto_2026
+- mossa: giorni_del_mese
+  valore: 7
+partizione: pareto

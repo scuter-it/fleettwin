@@ -1,0 +1,8 @@
+caso: spostamenti-di-piu
+famiglia: spostamenti
+base: ../scheda_mese_demo.yaml
+domanda: E se di notte spostassimo di più? Proviamo con sette spostamenti per turno invece di cinque.
+mosse_attese:
+- mossa: tetto_spostamenti_per_turno
+  valore: 7
+partizione: treno

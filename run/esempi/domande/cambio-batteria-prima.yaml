@@ -1,0 +1,8 @@
+caso: cambio-batteria-prima
+famiglia: cambio-batteria
+base: ../scheda_mese_demo.yaml
+domanda: Oggi il veicolo entra in lista per il cambio batteria sotto il 30 per cento. Proviamo a mandarli già sotto il 25, si perdono meno corse?
+mosse_attese:
+- mossa: cambio_batteria_obbligatorio_permille
+  valore: 250
+partizione: treno

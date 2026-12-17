@@ -1,0 +1,8 @@
+caso: consumo-misurato
+famiglia: consumo
+base: ../scheda_prova.yaml
+domanda: Questa Scheda ha ancora il consumo di targa. Mettici quello misurato sui cambi batteria veri, 18 per mille al chilometro.
+mosse_attese:
+- mossa: consumo_permille_km
+  valore: 18.0
+partizione: treno

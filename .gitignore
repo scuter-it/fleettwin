@@ -38,3 +38,6 @@ results/
 *.sqlite3
 *.duckdb
 *.osm.pbf
+
+# The run loop (ftrun): placeholder references are invented values, they are meant to be public
+!/run/riferimenti/segnaposto/*.csv

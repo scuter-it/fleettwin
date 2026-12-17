@@ -1,0 +1,48 @@
+# Scheda di esempio di FleetTwin. I valori sono inventati: flotta, consumo, turni e regole vanno
+# sostituiti con quelli veri della propria flotta. Il formato e' descritto in docs/formati/C-scheda.md.
+formato: 1
+nome: novembre_1024
+descrizione: 'Scheda di esempio: i valori sono inventati, mettici quelli della tua flotta.'
+modalita: realistica
+mondo:
+  generatore: file
+  modello_citta: ~/FleetTwin_dati/modello-citta/scenarios
+  scenario:
+    nome_file: novembre
+    month: 11
+  giornate:
+    numero: 1024
+    giorno_settimana: 0
+    giorni_di_fila: 1
+    rumore_fleettwin: false
+flotta:
+  veicoli: 90
+  consumo_permille_km: 15.0
+  soglia_noleggio_permille: 100
+operatore:
+  turni:
+  - - 18
+    - 4
+  batterie_furgone: 20
+  operatori: 1
+candidati:
+  piani: griglia36
+  layout: osservato
+vincoli:
+  flotta_totale: null
+  max_per_esagono: null
+  task_per_turno: null
+  area_servizio: observed
+obiettivo:
+  metrica: service
+  economia:
+    ricavo_per_corsa: null
+    costo_ora_turno: null
+    costo_km_furgone: null
+  traguardo: null
+esecuzione:
+  motore: torch
+  dispositivo: cuda
+  passo_secondi: 300
+  seme: 1
+  per_esagono: true

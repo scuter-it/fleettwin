@@ -1,0 +1,8 @@
+caso: soglia-noleggio
+famiglia: soglia-noleggio
+base: ../scheda_mese_demo.yaml
+domanda: Sotto il 10 per cento di carica il veicolo sparisce dal noleggio. Se scendessimo all'8, quanti veicoli in più resterebbero noleggiabili?
+mosse_attese:
+- mossa: soglia_noleggio_permille
+  valore: 80
+partizione: pareto

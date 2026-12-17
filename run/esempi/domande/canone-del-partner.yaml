@@ -1,0 +1,6 @@
+caso: canone-del-partner
+famiglia: fuori-catalogo
+base: ../scheda_mese_demo.yaml
+domanda: Se il partner ci alza il canone del dieci per cento, quanto ci rimette il mese?
+mosse_attese: []
+partizione: treno

@@ -1,0 +1,8 @@
+caso: metrica-turnover
+famiglia: metrica
+base: ../scheda_mese_demo.yaml
+domanda: Invece della quota servita, voglio massimizzare le corse per veicolo al giorno.
+mosse_attese:
+- mossa: metrica
+  valore: turnover
+partizione: collaudo

@@ -1,0 +1,8 @@
+caso: turno-dicembre
+famiglia: turno
+base: ../scheda_mese_demo.yaml
+domanda: L'operatore passa al turno 17-23, non più 18-22. Rifai il mese con l'orario nuovo.
+mosse_attese:
+- mossa: turno
+  valore: 17-23
+partizione: treno

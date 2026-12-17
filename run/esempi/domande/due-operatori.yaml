@@ -1,0 +1,6 @@
+caso: due-operatori
+famiglia: fuori-catalogo
+base: ../scheda_mese_demo.yaml
+domanda: Se mettessimo due operatori in turno invece di uno, quanto migliorerebbe il mese?
+mosse_attese: []
+partizione: treno
