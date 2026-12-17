@@ -1,0 +1,8 @@
+caso: notte-versioni
+famiglia: notte
+base: ../scheda_mese_demo.yaml
+domanda: Ogni notte il gemello prova 64 versioni di domani. Se gliene facessimo provare 256, sceglie meglio?
+mosse_attese:
+- mossa: versioni_di_domani
+  valore: 256
+partizione: pareto

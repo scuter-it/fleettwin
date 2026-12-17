@@ -1,0 +1,8 @@
+caso: versioni-raddoppiate
+famiglia: versioni
+base: ../scheda_mese_demo.yaml
+domanda: Raddoppia le versioni di domani che il gemello si gioca ogni notte.
+mosse_attese:
+- mossa: versioni_di_domani
+  valore: 128
+partizione: treno

@@ -1,0 +1,8 @@
+caso: spostamenti-nessuno
+famiglia: spostamenti
+base: ../scheda_mese_demo.yaml
+domanda: 'Voglio vedere quanto valgono davvero gli spostamenti: rifai il mese senza spostarne nemmeno uno.'
+mosse_attese:
+- mossa: ore_fermo_per_spostamento
+  valore: mai
+partizione: treno

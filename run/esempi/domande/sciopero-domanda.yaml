@@ -1,0 +1,8 @@
+caso: sciopero-domanda
+famiglia: domanda
+base: ../scheda_mese_demo.yaml
+domanda: Nei giorni di sciopero facciamo una volta e mezzo le corse normali, e i veicoli finiscono. Rigioca il mese con la domanda a una volta e mezzo e vediamo quanti ne servirebbero.
+mosse_attese:
+- mossa: domanda_moltiplicata
+  valore: 1.5
+partizione: collaudo

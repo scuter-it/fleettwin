@@ -1,0 +1,77 @@
+# Scheda di esempio di FleetTwin. I valori sono inventati: flotta, consumo, turni e regole vanno
+# sostituiti con quelli veri della propria flotta. Il formato e' descritto in docs/formati/C-scheda.md.
+formato: 1
+nome: demo_finale
+descrizione: 'Scheda di esempio: i valori sono inventati, mettici quelli della tua flotta.'
+modalita: realistica
+mondo:
+  generatore: file
+  anelli_a_piedi: 1
+  probabilita_a_piedi: 0.08
+  modello_citta: ~/FleetTwin_dati/modello-citta/days
+  scenario:
+    nome_file: anno_base
+    month: 6
+  giornate:
+    numero: 1
+    giorno_settimana: 0
+    giorni_di_fila: 1
+    rumore_fleettwin: false
+    prima_data: '2026-06-01'
+mese:
+  giorni: 30
+  versioni_di_domani: 64
+  seme_notte: 500000
+  seme_giornata_vera: 5
+  stato_iniziale: null
+  stato_lasciato:
+    peso_batteria: 0.3
+    peso_spenti: 1.0
+flotta:
+  veicoli: 100
+  consumo_permille_km: 15.0
+  soglia_noleggio_permille: 100
+operatore:
+  turni:
+  - - 18
+    - 4
+  giorni_lavorati:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  batterie_furgone: 20
+  operatori: 1
+  tempi:
+    cambio_batteria_s: null
+    carico_s: null
+    scarico_s: null
+candidati:
+  piani: griglia36
+  piano_di_oggi:
+    ore_fermo_per_spostamento: 168
+    destinazione_spostamento: zone_bonus
+    spostamenti_massimi_per_turno: 5
+  layout:
+  - riferimenti/layout/netta.npz
+vincoli:
+  flotta_totale: null
+  max_per_esagono: null
+  task_per_turno: null
+  area_servizio: observed
+  spostamenti_notturni_massimi: 7
+obiettivo:
+  metrica: service
+  economia:
+    ricavo_per_corsa: null
+    costo_ora_turno: null
+    costo_km_furgone: null
+  traguardo: null
+esecuzione:
+  motore: torch
+  dispositivo: cuda
+  passo_secondi: 300
+  seme: 1
+  per_esagono: false
+  modalita_motore: graph

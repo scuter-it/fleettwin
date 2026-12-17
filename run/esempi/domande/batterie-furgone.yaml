@@ -1,0 +1,8 @@
+caso: batterie-furgone
+famiglia: furgone
+base: ../scheda_mese_demo.yaml
+domanda: Sul furgone ne carichiamo quindici a turno, non venti. Rifai il mese con quindici.
+mosse_attese:
+- mossa: batterie_furgone
+  valore: 15
+partizione: treno

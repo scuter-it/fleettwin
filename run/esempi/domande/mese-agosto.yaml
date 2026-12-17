@@ -1,0 +1,8 @@
+caso: mese-agosto
+famiglia: mese
+base: ../scheda_mese_demo.yaml
+domanda: Rifai la stessa prova ad agosto invece che a giugno.
+mosse_attese:
+- mossa: mese_simulato
+  valore: agosto_2026
+partizione: collaudo

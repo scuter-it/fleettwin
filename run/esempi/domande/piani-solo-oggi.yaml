@@ -1,0 +1,8 @@
+caso: piani-solo-oggi
+famiglia: piani
+base: ../scheda_mese_demo.yaml
+domanda: 'Non mi serve tutta la griglia dei 36 piani: fammi girare solo il piano che usiamo adesso.'
+mosse_attese:
+- mossa: piani
+  valore: baseline
+partizione: collaudo

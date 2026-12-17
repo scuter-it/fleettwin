@@ -1,0 +1,8 @@
+caso: flotta-novembre
+famiglia: flotta
+base: ../scheda_mese_demo.yaml
+domanda: A novembre siamo scesi a 90 veicoli. Rigioca lo stesso mese con quella flotta.
+mosse_attese:
+- mossa: veicoli
+  valore: 90
+partizione: treno

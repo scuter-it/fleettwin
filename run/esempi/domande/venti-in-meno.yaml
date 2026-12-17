@@ -1,0 +1,8 @@
+caso: venti-in-meno
+famiglia: flotta-relativa
+base: ../scheda_mese_demo.yaml
+domanda: Togli venti veicoli dalla strada e vediamo che succede.
+mosse_attese:
+- mossa: veicoli
+  valore: 80
+partizione: treno

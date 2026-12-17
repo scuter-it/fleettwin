@@ -1,0 +1,8 @@
+caso: seme-terzo
+famiglia: seme
+base: ../scheda_mese_demo.yaml
+domanda: Rigioca lo stesso mese con il terzo seme, così capiamo se la differenza che vedo è vera o è rumore.
+mosse_attese:
+- mossa: seme_del_mese
+  valore: 3
+partizione: collaudo

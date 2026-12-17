@@ -1,0 +1,8 @@
+caso: turno-da-non-toccare
+famiglia: non-toccare
+base: ../scheda_mese_demo.yaml
+domanda: Il turno lascialo stare, è già quello giusto. Alza solo a otto i veicoli che l'operatore può spostare in un turno.
+mosse_attese:
+- mossa: tetto_spostamenti_per_turno
+  valore: 8
+partizione: treno

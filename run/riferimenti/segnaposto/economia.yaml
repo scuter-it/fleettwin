@@ -1,0 +1,175 @@
+# ECONOMIA SEGNAPOSTO — nessuno di questi importi e' vero.
+#
+# Generato da `python -m ftrun.segnaposto`. Gli importi veri sono il contratto con
+# l'operatore e il listino: stanno solo in `riferimenti/economia.yaml`.
+#
+# E' il motivo per cui questo file esiste: `ftrun/offusca.py` e' un cambio di unita'
+# LINEARE. Un solo importo vero scritto da qualche parte — un commento, un README, il
+# racconto di una prova — basta a ricavare il cambio e a riportare in euro tutto il resto.
+# Per questo qui dentro non ce n'e' nessuno, nemmeno come esempio.
+ricavi:
+  definizioni:
+    listino: SEGNAPOSTO
+    fatturato_corsa: SEGNAPOSTO
+    denaro_incassato: SEGNAPOSTO
+    netto_iva: SEGNAPOSTO
+  mese_per_mese_2026:
+    gennaio:
+      corse: 1
+      listino: 1
+      denaro: 1
+      bonus: 1
+      km: 1
+    febbraio:
+      corse: 1
+      listino: 1
+      denaro: 1
+      bonus: 1
+      km: 1
+    marzo:
+      corse: 1
+      listino: 1
+      denaro: 1
+      bonus: 1
+      km: 1
+    aprile:
+      corse: 1
+      listino: 1
+      denaro: 1
+      bonus: 1
+      km: 1
+    maggio:
+      corse: 1
+      listino: 1
+      denaro: 1
+      bonus: 1
+      km: 1
+    giugno:
+      corse: 1
+      listino: 1
+      denaro: 1
+      bonus: 1
+      km: 1
+    luglio:
+      corse: 1
+      listino: 1
+      denaro: 1
+      bonus: 1
+      km: 1
+    agosto:
+      corse: 1
+      listino: 1
+      denaro: 1
+      bonus: 1
+      km: 1
+    settembre:
+      corse: 1
+      listino: 1
+      denaro: 1
+      bonus: 1
+      km: 1
+    ottobre:
+      corse: 1
+      listino: 1
+      denaro: 1
+      bonus: 1
+      km: 1
+    novembre:
+      corse: 1
+      listino: 1
+      denaro: 1
+      bonus: 1
+      km: 1
+  quota_pagata_con_bonus: 0.5
+  giugno_2026:
+    corse: 1
+    listino_eur: 1
+    denaro_incassato_eur: 1
+    netto_iva_eur: 1
+    km_percorsi: 1
+    km_medi_per_corsa: 1.0
+    RICAVO_NETTO_PER_CORSA_EUR: 1.0
+costi:
+  operatore_mese_eur: 1
+  TETTO_MASSIMO_MESE_EUR: 1
+  SCARTO_DI_SICUREZZA_EUR: 0.5
+  soglia_token_compresi: capacita_turni
+  ore_mese: 1
+  costo_ora_eur: 1.0
+  costo_turno_eur: 1.0
+  token_per_turno: 1
+  token_mese: 1
+  COSTO_TOKEN_EUR: 1.0
+  COSTO_INTERVENTO_EUR: 1.0
+  costo_km_furgone_eur: 1.0
+multe_e_rimozioni:
+  rimozioni:
+    numero_anno: 1
+    costo_totale_eur: 1
+    costo_medio_eur: 1
+    riaddebitato_ai_clienti_eur: 1
+    giorni_in_deposito_mediana: 1
+    giorni_dall_ultima_corsa_mediana: 1
+    fini_corsa_anno: 1
+    rimozioni_per_mille_fini_corsa: 1.0
+    COSTO_ATTESO_PER_FINE_CORSA_EUR: 1.0
+    concentrazione: SEGNAPOSTO
+    esagoni_peggiori:
+      881f9b8409fffff:
+        fini_corsa: 1
+        rimozioni: 1
+        eur_per_fine_corsa: 1.0
+      881f9b840bfffff:
+        fini_corsa: 1
+        rimozioni: 1
+        eur_per_fine_corsa: 1.0
+      881f9b8441fffff:
+        fini_corsa: 1
+        rimozioni: 1
+        eur_per_fine_corsa: 1.0
+      881f9b8443fffff:
+        fini_corsa: 1
+        rimozioni: 1
+        eur_per_fine_corsa: 1.0
+      881f9b8445fffff:
+        fini_corsa: 1
+        rimozioni: 1
+        eur_per_fine_corsa: 1.0
+    DA DOVE VIENE IL RISCHIO: SEGNAPOSTO
+    come_usarlo: SEGNAPOSTO
+  multe:
+    numero_anno: 1
+    per_tipo:
+      sosta: 1
+      circolazione: 1
+      altro: 1
+    durante_la_corsa: 1
+    a_veicolo_fermo: 1
+    per_mille_fini_corsa: 1.0
+    IMPORTI: SEGNAPOSTO
+    MA CONTA MENO DI QUANTO SEMBRASSE: SEGNAPOSTO
+    articoli:
+      158: 1
+      7: 1
+      157: 1
+      16: 1
+      146: 1
+  avvertenze:
+    salto_di_ottobre: SEGNAPOSTO
+    senza_esagono: SEGNAPOSTO
+  in_token: 1.0
+decisione:
+  corse_per_ripagare_un_intervento: 1.0
+verifica_di_coerenza:
+  interventi_giugno: 1
+  token_usati_giugno: 1
+  token_disponibili_giugno: 1
+  saturazione_giugno: 1.0
+token_come_unita_di_lavoro:
+  token_per_turno: 1
+  token_per_intervento: 1
+  eur_per_token: 1.0
+  ricavo_corsa_in_token: 1.0
+query_usate:
+  corse: SEGNAPOSTO
+  incassi: SEGNAPOSTO

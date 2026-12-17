@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FleetTwin · from question to verdict</title>
+<link rel="stylesheet" href="/mentor.css"><link rel="stylesheet" href="/pagina.css"><script src="/app.js" defer></script></head>
+<body>
+<header>
+ <a class="brand" href="/" aria-label="Scuter FleetTwin home"><img class="scuter-logo" src="/assets/scuter-logo.png" alt="Scuter"><span class="brand-divider"></span>FleetTwin <span class="muted">/ run desk</span></a>
+ <nav aria-label="Page navigation"><a href="#question">Ask</a><a href="#launch">Launch</a><a href="#verdict">Verdict</a><a href="#where">Where</a><a href="#ask-evidence">Questions</a></nav>
+ <span class="tag">REAL ARCHIVE · LOCAL ONLY</span><span class="local" id="engine-badge">● checking engine…</span>
+</header>
+<main>
+<section class="hero-shell compact" aria-label="FleetTwin introduction">
+ <div class="hero-copy"><div class="eyebrow">SCUTER / FLEETTWIN / HACKATHON</div>
+  <h1>One question.<br><span>One month. One verdict.</span></h1>
+  <p class="intro">Ask in plain words. Approve the run. Read what the evaluator says —<br>and where the twin still loses requests. A human stays in charge.</p>
+  <div class="hero-chips"><span>01 ASK</span><span>02 APPROVE &amp; LAUNCH</span><span>03 VERDICT</span><span>04 WHERE</span><span>05 QUESTIONS</span></div></div>
+ <figure class="hero-image"><img src="/assets/scuter-fleet.jpg" alt="Official Scuter publicity photograph showing orange vehicle equipment"><div class="image-label"><span>FROM STREET TO SCENARIO</span><strong>Real mobility.<br>Simulated month.</strong></div><figcaption>Scuter publicity image · not fleet data</figcaption></figure>
+</section>
+
+<div class="workspace top">
+<section class="card" id="question">
+ <div class="card-heading"><div><div class="eyebrow">01 / THE QUESTION</div><h2>A fleet manager's question becomes moves.</h2></div><span class="small-tag" id="moves-count"></span></div>
+ <p class="sub">The Orchestrator translates the question into moves of a fixed catalogue, starting from an approved Scheda. It cannot invent a knob. Questions are in Italian: they are data.</p>
+ <label class="field-label" for="base">START FROM THIS APPROVED SCHEDA</label>
+ <select id="base"></select><p class="footnote" id="base-note"></p>
+ <div class="ask-suggestions" id="examples" aria-label="Example questions"></div>
+ <form id="draft-form"><label class="field-label" for="draft-question">THE QUESTION</label>
+  <div class="ask-input-row"><textarea id="draft-question" rows="3" maxlength="1000" placeholder="Per esempio: l'operatore può fare sette spostamenti a turno invece di cinque. Rifai il mese."></textarea>
+  <button class="explain-button" id="draft-submit" type="submit">Translate into moves</button></div></form>
+ <button class="link-button" id="draft-plain" type="button">…or use the base Scheda unchanged</button>
+ <div id="draft-result" aria-live="polite"></div>
+</section>
+
+<section class="card" id="launch">
+ <div class="card-heading"><div><div class="eyebrow">02 / APPROVE AND LAUNCH</div><h2>A person approves. Then it runs.</h2></div><span class="small-tag">ONE RUN AT A TIME</span></div>
+ <p class="sub">Nothing starts until the draft is approved here. The run is the same two commands one would type by hand: the month, then the evaluator.</p>
+ <div id="launch-draft"><p class="draft-empty">No draft yet. Write a question, or use the base Scheda unchanged.</p></div>
+ <div id="launch-status" aria-live="polite"></div>
+</section>
+</div>
+
+<div class="mission-bar" id="verdict">
+ <div class="scenario"><label for="run">RUN FROM THE ARCHIVE</label><select id="run"></select></div>
+ <p id="run-description"></p>
+ <div class="tour"><button id="reload-runs" type="button">Refresh list</button></div>
+</div>
+<div id="error" role="alert" hidden></div>
+<div id="content" aria-live="polite" aria-busy="true" hidden>
+<div class="context"><span id="fleet-context"></span><span id="sample-context"></span><span id="code-context"></span></div>
+<section class="metrics" aria-label="Key figures" id="metrics"></section>
+
+<div class="workspace">
+<section class="card review">
+ <div class="card-heading"><div><div class="eyebrow">03 / THE VERDICT</div><h2>The evaluator decides. Fixed code, no model.</h2></div><span class="small-tag">VALUTATORE</span></div>
+ <div id="disposition"></div><ul id="reasons" class="reasons"></ul>
+ <div id="checks"></div>
+ <details class="limits"><summary>Declared limits of this verdict</summary><ul id="limits"></ul></details>
+</section>
+<section class="card comparison">
+ <div class="card-heading"><div><div class="eyebrow">COMPARISON / SAME MONTH, SAME DEMAND</div><h2>The twin against today's plan.</h2></div></div>
+ <p class="sub">Both live the same month with the same requests and the same resources. The twin chooses each night among the candidate plans; today's plan never changes.</p>
+ <div class="legend"><span><i class="baseline"></i>Today's plan</span><span><i class="candidate"></i>Twin</span></div>
+ <div id="ride-chart"></div><div id="day-chart"></div>
+ <p class="footnote">Each bar is one day: rides of the twin minus rides of today's plan. Days are not independent repetitions: each starts from the state the previous one left.</p>
+ <details class="limits"><summary>Other indices · read, not weighed in the verdict</summary><div id="indices"></div></details>
+</section>
+</div>
+
+<section class="card investigation" id="where">
+ <div class="card-heading"><div><div class="eyebrow">04 / WHERE THE TWIN LOSES REQUESTS · READ, NOT WEIGHED</div><h2>Hexagon by hexagon, hour by hour.</h2>
+  <p class="sub">Requests left without a vehicle, per day. This section never enters the verdict. Hexagons carry a code, not their position in the city.</p></div>
+  <div class="toggles"><div class="segmented" id="scope-toggle" aria-label="Days considered"></div>
+  <div class="segmented" aria-label="What the map shows"><button id="map-scarto" aria-pressed="true">Difference</button><button id="map-gemello" aria-pressed="false">Twin</button><button id="map-oggi" aria-pressed="false">Today's plan</button></div></div>
+ </div>
+ <div id="where-body"></div>
+</section>
+
+<section class="card ask-panel" id="ask-evidence">
+ <div class="card-heading"><div><div class="eyebrow">05 / ASK THE RESULT · NVIDIA NIM</div><h2>Your question. The same verified numbers.</h2>
+  <p class="sub">The application writes every sentence and every number from the run report. Nemotron only chooses which sentences answer the question. The verdict stays with the evaluator.</p></div>
+  <span id="nim-status" class="nim-status" role="status">Checking engine…</span></div>
+ <div class="ask-suggestions" id="ask-suggestions" aria-label="Suggested questions"></div>
+ <form id="ask-form"><label for="ask-question">Ask about this run (Italian or English)</label>
+  <div class="ask-input-row"><textarea id="ask-question" rows="2" maxlength="500" required placeholder="Per esempio: dove perde il gemello? Cosa succede in H012 alle 19:00?"></textarea>
+  <button class="explain-button" id="ask-submit" type="submit">Ask the result</button></div></form>
+ <div id="ask-result" aria-live="polite"></div>
+ <div class="reading"><div><div class="eyebrow">THE ORCHESTRATOR'S OPINION</div><p class="sub">Does this verdict answer the question the run started from? And which moves next? This is the model's judgement, checked against the catalogue: read it, do not trust it blindly.</p></div>
+  <button class="download" id="reading-button" type="button">Ask the Orchestrator <span>↗</span></button></div>
+ <div id="reading-result" aria-live="polite"></div>
+</section>
+
+<details class="card evidence" id="evidence"><summary>Inspect the full report <span id="run-id"></span></summary>
+ <div class="evidence-inner"><p>This is exactly what the page was given: the evaluator's verdict, its checks, the indices and the lost requests. Euro amounts stay on this machine and are never sent to a remote model.</p>
+ <button class="download" id="download" type="button">Download report JSON <span>↗</span></button><pre id="raw"></pre></div></details>
+</div>
+<footer><span>SCUTER × FLEETTWIN / LOCAL PAGE</span><span>Page design from the NVIDIA mentor's review demo · Imagery © Scuter · <a href="https://scuter.co/" target="_blank" rel="noopener noreferrer">scuter.co</a></span></footer>
+</main></body></html>

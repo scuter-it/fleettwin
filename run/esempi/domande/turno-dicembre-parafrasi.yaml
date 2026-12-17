@@ -1,0 +1,8 @@
+caso: turno-dicembre-parafrasi
+famiglia: turno
+base: ../scheda_mese_demo.yaml
+domanda: L'operatore adesso attacca un'ora prima e stacca un'ora dopo. Quanto cambia il mese?
+mosse_attese:
+- mossa: turno
+  valore: 17-23
+partizione: treno

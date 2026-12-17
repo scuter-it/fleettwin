@@ -1,0 +1,8 @@
+caso: peso-batteria
+famiglia: peso
+base: ../scheda_mese_demo.yaml
+domanda: Il gemello sceglie guardando solo domani. Fagli pesare anche la batteria che lascia a fine giornata, con peso 0,1.
+mosse_attese:
+- mossa: peso_batteria
+  valore: 0.1
+partizione: pareto
