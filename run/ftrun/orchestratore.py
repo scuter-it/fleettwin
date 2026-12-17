@@ -78,6 +78,13 @@ class Mossa:
         return f"da {self.minimo:g} a {self.massimo:g}"
 
 
+# Il primo lunedì di ogni mese del 2026. Fino al 17/12 il catalogo ne aveva tre (giugno, agosto,
+# novembre) e «rifai il mese ad aprile» non si poteva tradurre, pur essendoci aprile nel file dei
+# giorni. Dicembre manca di proposito: il file dell'anno non arriva al dicembre 2026.
+PRIMI_LUNEDI_2026 = (("gennaio", 1, 5), ("febbraio", 2, 2), ("marzo", 3, 2), ("aprile", 4, 6),
+                     ("maggio", 5, 4), ("giugno", 6, 1), ("luglio", 7, 6), ("agosto", 8, 3),
+                     ("settembre", 9, 7), ("ottobre", 10, 5), ("novembre", 11, 2))
+
 MOSSE: dict[str, Mossa] = {m.nome: m for m in (
     Mossa("veicoli", "quanti veicoli ha la flotta a mezzanotte",
           ("flotta", "veicoli"), "intero", minimo=1, massimo=400),
@@ -117,16 +124,13 @@ MOSSE: dict[str, Mossa] = {m.nome: m for m in (
     Mossa("domanda_moltiplicata", "quanto si moltiplica la domanda latente (eventi, marketing)",
           ("mondo", "scenario", "demand_scale"), minimo=0.5, massimo=2.0),
     Mossa("mese_simulato", "quale mese vero si gioca", tipo="scelta",
-          insieme={"giugno_2026": {("mondo", "scenario", "month"): 6,
-                                   ("mondo", "giornate", "prima_data"): "2026-06-01",
-                                   ("mondo", "giornate", "giorno_settimana"): 0},
-                   "agosto_2026": {("mondo", "scenario", "month"): 8,
-                                   ("mondo", "giornate", "prima_data"): "2026-08-03",
-                                   ("mondo", "giornate", "giorno_settimana"): 0},
-                   "novembre_2026": {("mondo", "scenario", "month"): 11,
-                                     ("mondo", "giornate", "prima_data"): "2026-11-02",
-                                     ("mondo", "giornate", "giorno_settimana"): 0}},
-          nota="la prima data è sempre un lunedì; il file dei giorni dev'essere quello di quel mese"),
+          insieme={f"{nome}_2026": {("mondo", "scenario", "month"): numero,
+                                    ("mondo", "giornate", "prima_data"): f"2026-{numero:02d}-{lunedi:02d}",
+                                    ("mondo", "giornate", "giorno_settimana"): 0}
+                   for nome, numero, lunedi in PRIMI_LUNEDI_2026},
+          nota="la prima data è il primo lunedì del mese; le date devono esserci nel file dei giorni: "
+               "se il file finisce prima della fine del mese, la Scheda viene rifiutata e va chiesto "
+               "un mese più corto (giorni_del_mese)"),
     Mossa("giorni_del_mese", "quanti giorni di fila dura il mese vero",
           ("mese", "giorni"), "intero", minimo=1, massimo=31),
     Mossa("versioni_di_domani", "quante versioni di domani prova ogni notte il gemello",

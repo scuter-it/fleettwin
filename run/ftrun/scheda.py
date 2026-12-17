@@ -345,6 +345,16 @@ def _controlla(d: dict, errori: list, avvisi: list) -> None:
         mancanti = [x for x in lay if not percorso_riferimento(x).exists()]
         if mancanti:
             errori.append(f"candidati.layout: file non trovati: {mancanti}")
+        # Un layout è una disposizione di QUELLA flotta: con un altro numero di veicoli il mese cadeva
+        # due secondi dopo il lancio, con una traccia («stato: manca 'cell' o non ha 300 veicoli»).
+        veicoli = d["flotta"].get("veicoli") if isinstance(d.get("flotta"), dict) else None
+        for x in lay:
+            n = _veicoli_del_layout(percorso_riferimento(x))
+            if n is not None and isinstance(veicoli, int) and n != veicoli:
+                errori.append(f"candidati.layout: {Path(x).name} dispone {n} veicoli, la Scheda ne chiede "
+                              f"{veicoli}. Un layout vale per la flotta con cui è stato costruito: rifallo "
+                              "per questa flotta (`python -m ftrun.layout`) oppure usa `layout: osservato`, "
+                              "che non legge nessun file")
         avvisi.append(f"candidati.layout: {len(lay)} layout come candidati (ognuno con il piano di oggi); "
                       "solo nel mese vero, un lancio per layout")
     else:
@@ -468,6 +478,16 @@ def _controlla(d: dict, errori: list, avvisi: list) -> None:
         avvisi.append("motore 'reference': non restituisce i dati per esagono, esagoni.csv mancherà")
 
 
+def _veicoli_del_layout(percorso: Path) -> int | None:
+    """Quanti veicoli dispone un file di layout (formato F), o None se non si riesce a leggere."""
+    try:
+        import numpy as np
+        with np.load(percorso) as z:
+            return int(z["cell"].shape[0])
+    except Exception:
+        return None
+
+
 def date_del_file(percorso) -> list | None:
     """Le date dell'asse dei giorni di un file di scenario (`day_dates`), o None se il file non ce l'ha.
 
@@ -502,6 +522,14 @@ def _controlla_file_scenario(d: dict, errori: list, avvisi: list) -> None:
         elif prima not in date:
             errori.append(f"mondo.giornate.prima_data = {prima!r}: non è tra le {len(date)} date del file "
                           f"({date[0]} … {date[-1]})")
+        else:
+            # Il mese gioca una data dopo l'altra a partire da prima_data: devono esserci tutte.
+            giorni = (d.get("mese") or {}).get("giorni") if isinstance(d.get("mese"), dict) else None
+            restano = len(date) - date.index(prima)
+            if isinstance(giorni, int) and giorni > restano:
+                errori.append(f"mese.giorni = {giorni} a partire da {prima}: le date del file dei giorni finiscono "
+                              f"il {date[-1]}, da lì ci sono solo {restano} giorni. Chiedi un mese di al più "
+                              f"{restano} giorni, oppure un altro mese")
     registro = cartella / "scenarios.json"
     if not registro.is_file():
         avvisi.append(f"nessun scenarios.json in {cartella}: specifica non verificabile")
